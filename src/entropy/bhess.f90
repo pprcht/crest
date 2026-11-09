@@ -33,10 +33,12 @@ module bhess_module
   private
 
   public :: bhess_frequencies
+  public :: bhess_mol_frequencies
 
   real(wp),parameter :: bhess_target_rmsd = 0.1_wp  !> Angstroem
   real(wp),parameter :: bhess_alpha = 1.0_wp        !> Bohr^-2
   real(wp),parameter :: bhess_accuracy = 0.3_wp     !> SCC accuracy of the Hessian
+  integer,parameter  :: bhess_optlev = -1           !> loose, as xtb --bhess loose
 
 !========================================================================================!
 !========================================================================================!
@@ -80,6 +82,7 @@ contains  !> MODULE PROCEDURES START HERE
 !>--- calculator with the RMSD bias as additional level
     call calcb%copy(calc)
     calcb%pr_energies = .false.
+    calcb%optlev = bhess_optlev  !> independent of the opt level the run left in calc
     pen%id = jobtype%penalty
     pen%penalty%alpha = bhess_alpha
     pen%penalty%kpush = 0.0_wp
@@ -129,6 +132,23 @@ contains  !> MODULE PROCEDURES START HERE
       write (stdout,'(1x,a,f10.5,a)') 'alpha   :',bhess_alpha,' Bohr^-2'
     end if
   end subroutine bhess_frequencies
+
+!========================================================================================!
+
+  subroutine bhess_mol_frequencies(mol,calc,freq,io)
+    !********************************************************************
+    !* bhess_frequencies for an ensemble loop: mol is replaced by the
+    !* geometry of the Hessian, freq holds the scaled frequencies (cm-1)
+    !********************************************************************
+    type(coord),intent(inout) :: mol
+    type(calcdata),intent(in) :: calc
+    real(wp),intent(out) :: freq(3*mol%nat)
+    integer,intent(out) :: io
+    type(coord) :: molh
+    real(wp) :: kpush
+    call bhess_frequencies(mol,calc,molh,freq,kpush,io,.false.)
+    if (io == 0) mol%xyz(:,:) = molh%xyz(:,:)
+  end subroutine bhess_mol_frequencies
 
 !========================================================================================!
 

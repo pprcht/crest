@@ -529,12 +529,18 @@ subroutine calcSrrhoav(env,ensname)
   real(wp),allocatable :: sref(:)
   character(len=64) :: atmp
   integer :: i,j,k,ich,io,popf,ii
+  integer :: ncons_backup
   logical :: ex
   integer :: ncalc,nlimit,nav
   character(len=512) :: tmppath
 
   real(wp),parameter :: Tref = 298.15  !> room temperature is reference
   real(wp),parameter :: kcal = autokcal
+
+!>--- Hessians without constraints (e.g. the automatic GFN-FF bond constraints of the
+!>    MDs), as in the xtb --ohess/--bhess calls of earlier versions; -avchess keeps them
+  ncons_backup = env%calc%nconstraints
+  if (.not.env%thermo%constrhess) env%calc%nconstraints = 0
 
 !>--- read the given ensemble
   call rdensembleparam(trim(ensname),nat,nall)
@@ -716,7 +722,15 @@ subroutine calcSrrhoav(env,ensname)
 !==== after this point p now contains the correct populations based on free energies =====!
 !=========================================================================================!
 !>--- S_avRRHO must be calculated relative to the actual DFT reference structure
-!>--- the corresponding frequencies can be calculated with bhess
+!>--- the corresponding frequencies can be calculated with bhess.
+!>--- Without an explicit reference (TOML input, --rrhoav) the input structure is used.
+  if (env%emtd%bhess.and..not.allocated(env%emtd%xyz).and.allocated(env%ref%xyz)) then
+    if (env%ref%nat == nat) then
+      env%emtd%nat = env%ref%nat
+      env%emtd%at = env%ref%at
+      env%emtd%xyz = env%ref%xyz/aatoau
+    end if
+  end if
   if (env%emtd%bhess.and.allocated(env%emtd%xyz)) then
     allocate (bsatt(nt))
     allocate (et(nt),ht(nt),gt(nt))
@@ -846,6 +860,7 @@ subroutine calcSrrhoav(env,ensname)
   if (allocated(sref)) deallocate (sref)
   if (allocated(bsatt)) deallocate (bsatt)
   if (allocated(pindex)) deallocate (pindex)
+  env%calc%nconstraints = ncons_backup
   deallocate (satt,gatt)
   deallocate (efree,gav,sav,srrho)
   deallocate (erel,p,g,temps)

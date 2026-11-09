@@ -246,7 +246,6 @@ contains   !> MODULE PROCEDURES START HERE
         env%entropymd = .true.      !> special static MTDs
         env%runver = 111            !> version  for selection of MTD bias settings
         env%doNMR = .true.          !> we need equivalencies
-        env%emtd%bhess = .false.    !> currently there is no BHESS version, TODO!
         call env%addjob(env%properties)
       case ('numhess','numerical hessian')
         env%preopt = .false.
@@ -591,7 +590,7 @@ contains   !> MODULE PROCEDURES START HERE
     type(keyvalue) :: kv
     integer,intent(inout) :: istat
     integer :: i,j
-    logical :: user_sthr
+    logical :: user_sthr,ex
 !>--- parse the arguments
     do i = 1,blk%nkv
       kv = blk%kv_list(i)
@@ -619,6 +618,26 @@ contains   !> MODULE PROCEDURES START HERE
       case ('freq_input','vibs','hessian')
         env%thermo%vibfile = kv%value_c
         if (allocated(env%thermo%coords)) env%properties = p_thermo
+
+      case ('bhess_ref','ref')
+        !>--- bhess reference for the msRRHO average: on/off, or a structure file
+        select case (kv%id)
+        case (valuetypes%bool)
+          env%emtd%bhess = kv%value_b
+        case (valuetypes%string)
+          inquire (file=kv%value_c,exist=ex)
+          if (.not.ex) then
+            write (stdout,'(a,a,a)') '**ERROR** bhess reference file "',trim(kv%value_c),'" not found'
+            call creststop(status_config)
+          end if
+          env%emtd%bhess = .true.
+          call read_bhess_ref(env,kv%value_c)
+        case default
+          write (stdout,fmtura) trim(kv%rawvalue)
+          call creststop(status_config)
+        end select
+      case ('avbhess')
+        env%thermo%avbhess = kv%value_b
 
       case ('entropy_model','svib_model')
         select case (kv%value_c)

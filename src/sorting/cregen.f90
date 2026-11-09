@@ -1170,48 +1170,24 @@ subroutine cregen_CRE_new(env,nall,structures,groups,rthresh,ethr,bthr, &
     end if
   end if
   allocate (groups(nall),source=0)
-  gcount = maxval(groups(:))
-  do ii = 1,nall
-!>--- find next unassigned conformer and assign a new group
-    if (groups(ii) .ne. 0) cycle
-    gcount = gcount+1
-    groups(ii) = gcount
-
-!>--- Then, cross-check all other unassigned conformers
-    cc = 1  !> again, serial implementation for now
-    ! !$omp parallel &
-    ! !$omp shared(nall, nat, groups, sorters, rcaches, rot) &
-    ! !$omp shared(workmols, structures, ii, prune_table,heavy,substruc,mask) &
-    ! !$omp private(jj,rmsdval,cc,io, l1, l2)
-    ! !$omp do schedule(dynamic)
-    do jj = ii+1,nall
-      !cc = omp_get_thread_num()+1
-      if (groups(jj) .ne. 0) cycle
-      if (ii < prune_table(jj)) cycle
-      workmols(cc)%nat = structures(jj)%nat
-      workmols(cc)%at(:) = structures(jj)%at(:)
-      workmols(cc)%xyz(:,:) = structures(jj)%xyz(:,:)
-      !if (heavy.or.substruc) then
-      !  rmsdval = rmsd(structures(ii),workmols(cc),mask=mask,&
-      !    &       scratch=rcaches(cc)%xyzscratch,ccache=rcaches(cc)%ccache)
-      !else
-      !  rmsdval = rmsd(structures(ii),workmols(cc), &
-      !    &       scratch=rcaches(cc)%xyzscratch,ccache=rcaches(cc)%ccache)
-      !end if
-      !if (rmsdval < RTHR) then
-      !> only "true" duplicates will have tiny RMSD, assign negative gcount for pruning
-      !  groups(jj) = -gcount
-      !else
+  gcount = 0
+  cc = 1  !> serial implementation for now
+  do jj = 1,nall
+!>--- same conformer as ANY lower-energy structure within ETHR, not only the first
+!>    one of its group. Rotamers chain through each other as in CREGEN 2.x, so
+!>    structures that drift slightly along flat modes still end up in one group.
+    do ii = prune_table(jj),jj-1
       l1 = equalrotaniso(ii,jj,nall,rot,BTHR,bthrmax,bthrshift)
       l2 = (2.0_wp*abs(enuc(ii)-enuc(jj))/(enuc(ii)+enuc(jj))) .lt. enuc_thr
-      if (l1.and.l2) groups(jj) = gcount
-      !end if
+      if (l1.and.l2) then
+        groups(jj) = groups(ii)
+        exit
+      end if
     end do
-    if (prlvl > 1) then
-      !  call progress_update(ps,ii,nall)
+    if (groups(jj) == 0) then
+      gcount = gcount+1
+      groups(jj) = gcount
     end if
-    ! !$omp end do
-    ! !$omp end parallel
   end do
 
 !> for all groups run RMSD checks

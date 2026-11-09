@@ -305,6 +305,7 @@ subroutine crest_hessloop(env,nat,nall,at,xyz,eread,gt_out,stot_out)
   use strucrd
   use optimize_module
   use thermochem_module
+  use bhess_module,only:bhess_mol_frequencies
   use iomod,only:makedir,directory_exist,remove
   use term_ui,only:progress_init,progress_update,progress_finish
   implicit none
@@ -448,15 +449,19 @@ subroutine crest_hessloop(env,nat,nall,at,xyz,eread,gt_out,stot_out)
 
     !>-- engery+gradient call first, for setup
     call engrad(mols(job),calculations(job),energy,grads(:,:,job),io)
-    !>-- then, numerical hessian
-    call numhess1(mols(job)%nat,mols(job)%at,mols(job)%xyz, &
-                  calculations(job),hess(:,:,job),io)
-    !!$omp critical
-    if (io .eq. 0) then
-      call prj_mw_hess(mols(job)%nat,mols(job)%at,nat3,mols(job)%xyz,hess(:,:,job))
-      !>-- Computes the Frequencies
-      call frequencies(mols(job)%nat,mols(job)%at,mols(job)%xyz, &
-                       nat3,hess(:,:,job),freqs(:,job),io)
+    if (env%thermo%avbhess) then
+      !>-- RMSD-biased Hessian (-avbhess), thermo at the geometry of the Hessian
+      call bhess_mol_frequencies(mols(job),calculations(job),freqs(:,job),io)
+    else
+      !>-- then, numerical hessian
+      call numhess1(mols(job)%nat,mols(job)%at,mols(job)%xyz, &
+                    calculations(job),hess(:,:,job),io)
+      if (io .eq. 0) then
+        call prj_mw_hess(mols(job)%nat,mols(job)%at,nat3,mols(job)%xyz,hess(:,:,job))
+        !>-- Computes the Frequencies
+        call frequencies(mols(job)%nat,mols(job)%at,mols(job)%xyz, &
+                         nat3,hess(:,:,job),freqs(:,job),io)
+      end if
     end if
 
     if (io .eq. 0) then
