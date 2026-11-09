@@ -253,7 +253,7 @@ contains  !> MODULE PROCEDURES STARTE HERE
   end subroutine prepthermo
 
   subroutine calcthermo(nat,at,xyz,freq,pr,ithr,fscal,sthr,nt,temps, &
-      &      et,ht,gt,stot,iunit_in,emodel)
+      &      et,ht,gt,stot,iunit_in,emodel,spart,symnum)
 !**************************************************************
 !* Calculate thermodynamic contributions for a given structure
 !* from it's frequencies (from second derivatives/the Hessian)
@@ -273,6 +273,8 @@ contains  !> MODULE PROCEDURES STARTE HERE
     real(wp),intent(in) :: temps(nt)
     integer,intent(in),optional     :: iunit_in
     character(len=*),intent(in),optional :: emodel
+    real(wp),intent(out),optional :: spart(3,nt) !< S(tr), S(rot), S(vib) in cal/molK
+    real(wp),intent(out),optional :: symnum      !< rotational symmetry number
     real(wp) :: et(nt)          !< enthalpy in Eh
     real(wp) :: ht(nt)          !< enthalpy in Eh
     real(wp) :: gt(nt)          !< free energy in Eh
@@ -295,6 +297,7 @@ contains  !> MODULE PROCEDURES STARTE HERE
     integer :: i,j,iunit,emodelunit
     integer :: n3,rt
     real(wp) :: adum(nt)
+    real(wp) :: sp(3)
     character(len=64) :: atmp
 
     character(len=*),parameter :: outfmt = &
@@ -425,9 +428,11 @@ contains  !> MODULE PROCEDURES STARTE HERE
         end select
       end if
       call thermodyn(iunit,a,b,c,avmom,linear,atom,sym,molmass,vibs,nvib, &
-      & temps(j),sthr,et(j),ht(j),gt(j),ts(j),zp,pr2,emodel=emodelunit)
+      & temps(j),sthr,et(j),ht(j),gt(j),ts(j),zp,pr2,emodel=emodelunit,sparts=sp)
       stot(j) = (ts(j)/temps(j))*autocal
+      if (present(spart)) spart(:,j) = sp(:)
     end do
+    if (present(symnum)) symnum = sym
 
     if (pr) then
       write (iunit,'(a)')

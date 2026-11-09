@@ -84,7 +84,8 @@ module parallel_interface
   end interface crest_oloop
 
   interface
-    subroutine crest_hessloop(env,nat,nall,at,xyz,eread,gt_out,stot_out)
+    subroutine crest_hessloop(env,nat,nall,at,xyz,eread,gt_out,stot_out, &
+      &                        spart_out,sym_out)
       use crest_parameters,only:wp,stdout,sep
       use crest_calculator
       use omp_lib
@@ -100,6 +101,8 @@ module parallel_interface
       integer,intent(in) :: nat,nall
       real(wp),optional,intent(out) :: gt_out(:,:)    !> (nall, nt_full)
       real(wp),optional,intent(out) :: stot_out(:,:)  !> (nall, nt_full)
+      real(wp),optional,intent(out) :: spart_out(:,:,:) !> (3, nall, nt_full)
+      real(wp),optional,intent(out) :: sym_out(:)       !> (nall)
     end subroutine crest_hessloop
   end interface
 
@@ -285,7 +288,8 @@ end subroutine crest_sploop
 !> Routines for concurrent singlepoint evaluations
 !========================================================================================!
 !========================================================================================!
-subroutine crest_hessloop(env,nat,nall,at,xyz,eread,gt_out,stot_out)
+subroutine crest_hessloop(env,nat,nall,at,xyz,eread,gt_out,stot_out, &
+      &                        spart_out,sym_out)
 !***************************************************************
 !* subroutine crest_hessloop
 !* Concurrent numerical Hessian evaluations for an ensemble.
@@ -316,6 +320,8 @@ subroutine crest_hessloop(env,nat,nall,at,xyz,eread,gt_out,stot_out)
   integer,intent(in) :: nat,nall
   real(wp),optional,intent(out) :: gt_out(:,:)    !> (nall, nt_full)
   real(wp),optional,intent(out) :: stot_out(:,:)  !> (nall, nt_full)
+  real(wp),optional,intent(out) :: spart_out(:,:,:) !> S(tr), S(rot), S(vib): (3, nall, nt_full)
+  real(wp),optional,intent(out) :: sym_out(:)       !> rotational symmetry numbers (nall)
 
   type(coord),allocatable :: mols(:)
   integer :: i,j,k,l,io,ich,ich2,c,z,job_id,zcopy,nat3
@@ -330,6 +336,7 @@ subroutine crest_hessloop(env,nat,nall,at,xyz,eread,gt_out,stot_out)
 
   integer :: nt,nrt
   real(wp),allocatable :: temps(:,:),et(:,:),ht(:,:),gt(:,:),stot(:,:)
+  real(wp),allocatable :: spart(:,:,:),symj(:)
   real(wp) :: ithr,sthr,fscal,rt
   character(len=:),allocatable :: emodel
 
@@ -413,6 +420,7 @@ subroutine crest_hessloop(env,nat,nall,at,xyz,eread,gt_out,stot_out)
   call progress_update(env%ps,0,nall)
 
 !>--- shared variables
+  allocate (spart(3,nt,T),symj(T),source=0.0_wp)
   allocate (grads(3,nat,T),source=0.0_wp)
   c = 0  !> counter of successfull optimizations
   k = 0  !> counter of total optimization (fail+success)
@@ -424,7 +432,8 @@ subroutine crest_hessloop(env,nat,nall,at,xyz,eread,gt_out,stot_out)
 !>--- loop over ensemble
   !$omp parallel &
   !$omp shared(env,calculations,nat,nall,at,xyz,eread,grads,c,k,z,pr,wr,nrt) &
-  !$omp shared(mols,nested,Tn,freqs,hess,temps,et,ht,gt,stot,nat3,ithr,fscal,sthr,nt,emodel)
+  !$omp shared(mols,nested,Tn,freqs,hess,temps,et,ht,gt,stot,nat3,ithr,fscal,sthr,nt,emodel) &
+  !$omp shared(spart,symj)
   !$omp single
   do i = 1,nall
 
@@ -468,7 +477,7 @@ subroutine crest_hessloop(env,nat,nall,at,xyz,eread,gt_out,stot_out)
       call calcthermo(mols(job)%nat,mols(job)%at,mols(job)%xyz,   &
                       freqs(:,job),.false.,ithr,fscal,sthr,nt,    &
                       temps(:,job),et(:,job),ht(:,job),gt(:,job), &
-                      stot(:,job),emodel=emodel)
+                      stot(:,job),emodel=emodel,spart=spart(:,:,job),symnum=symj(job))
     end if
     !!$omp end critical
 
@@ -478,6 +487,8 @@ subroutine crest_hessloop(env,nat,nall,at,xyz,eread,gt_out,stot_out)
       eread(zcopy) = gt(nrt,job)
       if (present(gt_out))   gt_out(zcopy,:)   = gt(:,job)
       if (present(stot_out)) stot_out(zcopy,:) = stot(:,job)
+      if (present(spart_out)) spart_out(:,zcopy,:) = spart(:,:,job)
+      if (present(sym_out))   sym_out(zcopy)       = symj(job)
     else
       eread(zcopy) = big
     end if
@@ -509,6 +520,7 @@ subroutine crest_hessloop(env,nat,nall,at,xyz,eread,gt_out,stot_out)
   &                       ' per processed structure'
 
   deallocate (grads)
+  deallocate (spart,symj)
   call profiler%clear()
   deallocate (calculations)
   if (allocated(mols)) deallocate (mols)

@@ -377,7 +377,7 @@ end subroutine rdfreq_orca_hess
 !=========================================================================================!
 
 subroutine thermo_wrap_new(env,pr,nat,at,xyz,dirname, &
-        &  nt,temps,et,ht,gt,stot,bhess)
+        &  nt,temps,et,ht,gt,stot,bhess,spart,symnum)
 !*********************************************
 !* Wrapper for a Hessian calculation to get
 !* the thermodynamics of the molecule.
@@ -408,6 +408,8 @@ subroutine thermo_wrap_new(env,pr,nat,at,xyz,dirname, &
   real(wp),intent(out) :: ht(nt)    !> enthalpy in Eh
   real(wp),intent(out) :: gt(nt)    !> free energy in Eh
   real(wp),intent(out) :: stot(nt)  !> entropy in cal/molK
+  real(wp),intent(out),optional :: spart(3,nt) !> S(tr), S(rot), S(vib) in cal/molK
+  real(wp),intent(out),optional :: symnum      !> rotational symmetry number
   !> LOCAL
   type(coord) :: mol,molh
   type(calcdata) :: calctmp
@@ -478,7 +480,8 @@ subroutine thermo_wrap_new(env,pr,nat,at,xyz,dirname, &
   fscal = env%thermo%fscal
   sthr = env%thermo%sthr
   call calcthermo(mol%nat,mol%at,mol%xyz,freq,pr,ithr,fscal,sthr, &
-  &    nt,temps,et,ht,gt,stot,stdout,emodel=env%thermo%emodel)
+  &    nt,temps,et,ht,gt,stot,stdout,emodel=env%thermo%emodel, &
+  &    spart=spart,symnum=symnum)
   deallocate (hess,freq)
   call initsignal()
   return
@@ -497,6 +500,26 @@ subroutine calcSrrhoav(env,ensname)
   use iomod
   use parallel_interface
   implicit none
+  interface
+    subroutine thermo_wrap_new(env,pr,nat,at,xyz,dirname, &
+            &  nt,temps,et,ht,gt,stot,bhess,spart,symnum)
+      use crest_parameters,only:wp
+      use crest_data
+      implicit none
+      type(systemdata) :: env
+      logical,intent(in) :: pr
+      integer,intent(in) :: nat
+      integer,intent(inout) :: at(nat)
+      real(wp),intent(inout) :: xyz(3,nat)
+      character(len=*) :: dirname
+      integer,intent(in)  :: nt
+      real(wp),intent(in)  :: temps(nt)
+      logical,intent(in) :: bhess
+      real(wp),intent(out) :: et(nt),ht(nt),gt(nt),stot(nt)
+      real(wp),intent(out),optional :: spart(3,nt)
+      real(wp),intent(out),optional :: symnum
+    end subroutine thermo_wrap_new
+  end interface
   !> INPUT
   type(systemdata) :: env
   character(len=*) :: ensname
@@ -516,6 +539,10 @@ subroutine calcSrrhoav(env,ensname)
   real(wp),allocatable :: satt(:,:)
   real(wp),allocatable :: srrho(:),sav(:)
   real(wp),allocatable :: bsatt(:)
+  real(wp),allocatable :: spatt(:,:,:)  !> S(tr), S(rot), S(vib) per structure and T
+  real(wp),allocatable :: symatt(:)     !> rotational symmetry number per structure
+  real(wp),allocatable :: bspart(:,:)   !> S(tr), S(rot), S(vib) of the bhess reference
+  real(wp) :: bsym
   real(wp),allocatable :: gav(:)
   real(wp),allocatable :: pdum(:)
   real(wp) :: psum,emin,sdum
@@ -536,6 +563,7 @@ subroutine calcSrrhoav(env,ensname)
 
   real(wp),parameter :: Tref = 298.15  !> room temperature is reference
   real(wp),parameter :: kcal = autokcal
+  character(len=*),parameter :: srrho_table_file = 'crest_srrho.txt'
 
 !>--- Hessians without constraints (e.g. the automatic GFN-FF bond constraints of the
 !>    MDs), as in the xtb --ohess/--bhess calls of earlier versions; -avchess keeps them
@@ -631,24 +659,29 @@ subroutine calcSrrhoav(env,ensname)
 
 !>--- calculate Hessians for ncalc lowest structures
   allocate (gatt(nall,nt),satt(nall,nt),source=0.0_wp)
+  allocate (spatt(3,nall,nt),symatt(nall),source=0.0_wp)
 
 ! ── build coordinate subset and call parallel Hessian loop ───────
   block
     integer :: ii
     real(wp),allocatable :: xyz_calc(:,:,:),er_calc(:)
-    real(wp),allocatable :: gt_out(:,:),stot_out(:,:)
+    real(wp),allocatable :: gt_out(:,:),stot_out(:,:),spart_out(:,:,:),sym_out(:)
     allocate (xyz_calc(3,nat,ncalc),er_calc(ncalc))
-    allocate (gt_out(ncalc,nt),stot_out(ncalc,nt))
+    allocate (gt_out(ncalc,nt),stot_out(ncalc,nt),source=0.0_wp)
+    allocate (spart_out(3,ncalc,nt),sym_out(ncalc),source=0.0_wp)
     do ii = 1,ncalc
       xyz_calc(:,:,ii) = xyz(:,:,pindex(ii))*aatoau  !> Å → Bohr
     end do
     write (stdout,'(1x,a,i0,a)') 'Running ',ncalc,' calculations ...'
-    call crest_hessloop(env,nat,ncalc,at,xyz_calc,er_calc,gt_out,stot_out)
+    call crest_hessloop(env,nat,ncalc,at,xyz_calc,er_calc,gt_out,stot_out, &
+    &                   spart_out,sym_out)
     do ii = 1,ncalc
       gatt(pindex(ii),1:nt) = gt_out(ii,1:nt)
       satt(pindex(ii),1:nt) = stot_out(ii,1:nt)
+      spatt(:,pindex(ii),1:nt) = spart_out(:,ii,1:nt)
+      symatt(pindex(ii)) = sym_out(ii)
     end do
-    deallocate (xyz_calc,er_calc,gt_out,stot_out)
+    deallocate (xyz_calc,er_calc,gt_out,stot_out,spart_out,sym_out)
   end block
 
 !========================================================================================!
@@ -732,12 +765,18 @@ subroutine calcSrrhoav(env,ensname)
     end if
   end if
   if (env%emtd%bhess.and.allocated(env%emtd%xyz)) then
-    allocate (bsatt(nt))
+    allocate (bsatt(nt),bspart(3,nt),source=0.0_wp)
+    bsym = 0.0_wp
     allocate (et(nt),ht(nt),gt(nt))
     write (stdout,'(1x,a)',advance='no') 'calculating reference S (bhess) ... '
     flush (stdout)
-    call thermo_wrap(env,.false.,env%emtd%nat,env%emtd%at,  &
-  &    env%emtd%xyz,'BHESS',nt,temps,et,ht,gt,bsatt,.true.)
+    if (env%legacy) then
+      call thermo_wrap(env,.false.,env%emtd%nat,env%emtd%at,  &
+    &    env%emtd%xyz,'BHESS',nt,temps,et,ht,gt,bsatt,.true.)
+    else
+      call thermo_wrap_new(env,.false.,env%emtd%nat,env%emtd%at,  &
+    &    env%emtd%xyz,'BHESS',nt,temps,et,ht,gt,bsatt,.true.,bspart,bsym)
+    end if
     if (.not.env%keepModef) call rmrf('BHESS')
     deallocate (gt,ht,et)
     write (stdout,'(a9)') 'done.'
@@ -787,6 +826,15 @@ subroutine calcSrrhoav(env,ensname)
     do i = 1,nt
       write (stdout,'(2x,f10.2,2x,f16.6)') temps(i),bsatt(i)
     end do
+  end if
+
+!>--- entropy contributions per conformer (new calculator only)
+  if (.not.env%legacy) then
+    call print_srrho_table(stdout,30)
+    open (newunit=ich,file=srrho_table_file)
+    call print_srrho_table(ich,ncalc)
+    close (ich)
+    write (stdout,'(1x,a,a)') 'Full table written to ',srrho_table_file
   end if
 
 !>--- prinout for the average free energy and entropy
@@ -859,6 +907,8 @@ subroutine calcSrrhoav(env,ensname)
 
   if (allocated(sref)) deallocate (sref)
   if (allocated(bsatt)) deallocate (bsatt)
+  if (allocated(bspart)) deallocate (bspart)
+  if (allocated(spatt)) deallocate (spatt,symatt)
   if (allocated(pindex)) deallocate (pindex)
   env%calc%nconstraints = ncons_backup
   deallocate (satt,gatt)
@@ -866,4 +916,97 @@ subroutine calcSrrhoav(env,ensname)
   deallocate (erel,p,g,temps)
   deallocate (er,xyz,at)
   return
+contains
+  subroutine print_srrho_table(iu,maxrows)
+    !******************************************************************
+    !* Entropy contributions of the conformers with a Hessian at the
+    !* temperature closest to 298.15 K, relative to the reference
+    !* (bhess, or the lowest conformer), and their Boltzmann average.
+    !* S(tr) is the same for all conformers and cancels in δS.
+    !* Conformers without a Hessian enter the average with the mean of
+    !* the calculated ones, as in δSrrho above.
+    !******************************************************************
+    integer,intent(in) :: iu       !> output unit
+    integer,intent(in) :: maxrows  !> number of conformers printed
+    integer :: jr,ii,i,nok,nrows
+    real(wp) :: tdum,ref(3),refsym,mean(3),avg(3),pcalc,prest
+    real(wp) :: erel0(nall),grel0(nall)
+    character(len=24) :: refname
+    character(len=*),parameter :: rowfmt = &
+    & '(i7,2f8.3,i8,f8.2,i5,3f9.3,3f10.3)'
+
+    tdum = env%thermo%get_close_rt(jr)
+    erel0 = (er-minval(er))*kcal
+    grel0 = (efree(:,jr)-minval(efree(:,jr)))*kcal
+
+!>--- reference contributions
+    if (allocated(bspart)) then
+      ref = bspart(:,jr)
+      refsym = bsym
+      refname = 'reference (bhess)'
+    else
+      ref = spatt(:,pindex(1),jr)
+      refsym = symatt(pindex(1))
+      write (refname,'(a,i0,a)') 'reference (conf ',pindex(1),')'
+    end if
+
+!>--- mean of the successful Hessians, used for all others
+    mean = 0.0_wp
+    nok = 0
+    do ii = 1,ncalc
+      i = pindex(ii)
+      if (abs(satt(i,jr)) < 1.0e-10_wp) cycle
+      nok = nok+1
+      mean = mean+spatt(:,i,jr)
+    end do
+    if (nok > 0) mean = mean/real(nok,wp)
+
+!>--- Boltzmann average over the full ensemble
+    avg = 0.0_wp
+    pcalc = 0.0_wp
+    do ii = 1,nall
+      i = pindex(ii)
+      if (ii <= ncalc.and.abs(satt(i,jr)) >= 1.0e-10_wp) then
+        avg = avg+p(i,jr)*spatt(:,i,jr)
+        pcalc = pcalc+p(i,jr)
+      else
+        avg = avg+p(i,jr)*mean
+      end if
+    end do
+    prest = sum(p(:,jr))-pcalc
+
+    nrows = min(maxrows,ncalc)
+    write (iu,*)
+    write (iu,'(1x,a,f8.2,a)') 'Entropy contributions per conformer at T =',temps(jr),' K'
+    write (iu,'(1x,a)') 'ΔE, ΔG in kcal/mol; S in cal/(mol K); p in %; σ = symmetry number'
+    write (iu,'(1x,a,f9.3,a)') 'S(tr) =',ref(1),' for all conformers (cancels in δS)'
+    write (iu,'(3x,98("-"))')
+    write (iu,'(a)') '   conf      ΔE      ΔG       g    p(T)    σ   S(rot)   S(vib)  S(rrho)'// &
+    &                '   δS(rot)   δS(vib)  δS(rrho)'
+    write (iu,'(3x,98("-"))')
+    write (iu,'(a7,32x,i5,3f9.3)') '    ref',nint(refsym),ref(2),ref(3),sum(ref)
+    do ii = 1,nrows
+      i = pindex(ii)
+      if (abs(satt(i,jr)) < 1.0e-10_wp) then
+        write (iu,'(i7,2f8.3,i8,f8.2,2x,a)') i,erel0(i),grel0(i),nint(g(i)),p(i,jr)*100.0_wp, &
+        &     'Hessian failed, mean used'
+        cycle
+      end if
+      write (iu,rowfmt) i,erel0(i),grel0(i),nint(g(i)),p(i,jr)*100.0_wp,nint(symatt(i)), &
+      &     spatt(2,i,jr),spatt(3,i,jr),sum(spatt(:,i,jr)), &
+      &     spatt(2,i,jr)-ref(2),spatt(3,i,jr)-ref(3), &
+      &     spatt(2,i,jr)+spatt(3,i,jr)-ref(2)-ref(3)
+    end do
+    if (nrows < ncalc) then
+      write (iu,'(3x,a,i0,a)') '... ',ncalc-nrows,' more conformers with Hessian'
+    end if
+    write (iu,'(3x,98("-"))')
+    write (iu,'(a7,24x,f8.2,5x,3f9.3,3f10.3)') 'average',100.0_wp*sum(p(:,jr)), &
+    &     avg(2),avg(3),sum(avg),avg(2)-ref(2),avg(3)-ref(3),avg(2)+avg(3)-ref(2)-ref(3)
+    write (iu,'(3x,98("-"))')
+    write (iu,'(3x,a,a)') 'ref    : ',trim(refname)
+    write (iu,'(3x,a)') 'average: Boltzmann average over all conformers (= δSrrho);'
+    write (iu,'(3x,a,f6.2,a,i0,a)') '         the',prest*100.0_wp, &
+    &     ' % without Hessian (',nall-nok,' conformers) enter with the mean of the rest'
+  end subroutine print_srrho_table
 end subroutine calcSrrhoav

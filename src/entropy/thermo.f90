@@ -46,7 +46,7 @@ contains  !> MODULE PROCEDURES START HERE
 !========================================================================================!
 
   subroutine thermodyn(iunit,A_rcm,B_rcm,C_rcm,avmom_si,linear,atom,sym,molmass, &
-        &              vibs,nvibs,T,sthr_rcm,et,ht,g,ts,zp,pr,emodel)
+        &              vibs,nvibs,T,sthr_rcm,et,ht,g,ts,zp,pr,emodel,sparts)
     use iso_fortran_env,only:wp => real64
     implicit none
     integer,intent(in)  :: iunit       !< output_unit
@@ -69,6 +69,7 @@ contains  !> MODULE PROCEDURES START HERE
     logical,intent(in)  :: atom        !< only one atom
     logical,intent(in)  :: pr          !< clutter the screen with printout
     integer,intent(in),optional :: emodel
+    real(wp),intent(out),optional :: sparts(3) !< S(tr), S(rot), S(vib) in cal/molK
     real(wp),parameter :: R = 1.98726D0    ! GAS CONSTANT IN CALORIES/MOLE
     real(wp),parameter :: H = 6.626176D-27 ! PLANCK'S CONSTANT IN ERG-SECONDS
     real(wp),parameter :: AK = 1.3807D-16  ! BOLTZMANN CONSTANT IN ERG/DEGREE
@@ -236,6 +237,7 @@ contains  !> MODULE PROCEDURES START HERE
     ts = s_tot*t/1000.0_wp*kcaltoau
 
     g = et-ts
+    if (present(sparts)) sparts = [s_tr,s_rot,s_vib]
 
     return
   end subroutine thermodyn
