@@ -28,17 +28,19 @@ module bhess_module
   use optimize_module
   use irmsd_module,only:rmsd
   use axis_module,only:axis
-  use thermochem_module,only:prj_mw_hess,mass_weight_hess
+  use thermochem_module,only:prj_mw_hess,mass_weight_hess,frequencies
   implicit none
   private
 
   public :: bhess_frequencies
   public :: bhess_mol_frequencies
+  public :: ohess_frequencies
 
   real(wp),parameter :: bhess_target_rmsd = 0.1_wp  !> Angstroem
   real(wp),parameter :: bhess_alpha = 1.0_wp        !> Bohr^-2
   real(wp),parameter :: bhess_accuracy = 0.3_wp     !> SCC accuracy of the Hessian
   integer,parameter  :: bhess_optlev = -1           !> loose, as xtb --bhess loose
+  integer,parameter  :: ohess_optlev = 1            !> tight, for the unbiased alternative
 
 !========================================================================================!
 !========================================================================================!
@@ -149,6 +151,49 @@ contains  !> MODULE PROCEDURES START HERE
     call bhess_frequencies(mol,calc,molh,freq,kpush,io,.false.)
     if (io == 0) mol%xyz(:,:) = molh%xyz(:,:)
   end subroutine bhess_mol_frequencies
+
+!========================================================================================!
+
+  subroutine ohess_frequencies(mol,calc,molopt,freq,rmsdval,io)
+    !********************************************************************
+    !* Unbiased alternative to bhess_frequencies: tight optimization of
+    !* mol, then the Hessian at the optimized geometry.
+    !*
+    !* mol     : input geometry (Bohr)
+    !* calc    : calculator (not modified)
+    !* molopt  : optimized geometry of the Hessian (Bohr)
+    !* freq    : frequencies in cm-1, 3*nat entries
+    !* rmsdval : RMSD between molopt and mol in Angstroem
+    !********************************************************************
+    type(coord),intent(in) :: mol
+    type(calcdata),intent(in) :: calc
+    type(coord),intent(out) :: molopt
+    real(wp),intent(out) :: freq(3*mol%nat)
+    real(wp),intent(out) :: rmsdval
+    integer,intent(out) :: io
+    type(calcdata) :: calco
+    real(wp),allocatable :: grd(:,:),h(:,:)
+    real(wp) :: etot
+    integer :: nat3
+
+    nat3 = 3*mol%nat
+    freq = 0.0_wp
+    rmsdval = 0.0_wp
+    call calco%copy(calc)
+    calco%pr_energies = .false.
+    calco%optlev = ohess_optlev
+
+    allocate (grd(3,mol%nat),source=0.0_wp)
+    call optimize_geometry(mol,molopt,calco,etot,grd,.false.,.false.,io)
+    if (io /= 0) return
+    rmsdval = rmsd(molopt,mol)*autoaa
+
+    allocate (h(nat3,nat3),source=0.0_wp)
+    call numhess1(molopt%nat,molopt%at,molopt%xyz,calco,h,io)
+    if (io /= 0) return
+    call prj_mw_hess(molopt%nat,molopt%at,nat3,molopt%xyz,h)
+    call frequencies(molopt%nat,molopt%at,molopt%xyz,nat3,h,freq,io)
+  end subroutine ohess_frequencies
 
 !========================================================================================!
 

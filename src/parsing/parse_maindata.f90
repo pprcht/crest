@@ -33,6 +33,7 @@ module parse_maindata
   use parse_block,only:datablock
   use parse_datastruct,only:root_object
   use aiss_standalone,only:parse_dock_toml
+  use iomod,only:lowercase
   !> Declarations
   implicit none
   public
@@ -638,6 +639,23 @@ contains   !> MODULE PROCEDURES START HERE
         end select
       case ('avbhess')
         env%thermo%avbhess = kv%value_b
+      case ('ref_hess','refhess')
+        !>--- Hessian of the msRRHO reference: bhess or tight opt.+Hessian
+        if (kv%id /= valuetypes%string) then
+          write (stdout,'(a,a,a)') '**ERROR** invalid ref_hess value "',trim(kv%rawvalue), &
+          &  '": use "bhess" or "ohess"'
+          call creststop(status_config)
+        end if
+        select case (lowercase(trim(kv%value_c)))
+        case ('bhess')
+          env%thermo%refohess = .false.
+        case ('ohess','opt')
+          env%thermo%refohess = .true.
+        case default
+          write (stdout,'(a,a,a)') '**ERROR** invalid ref_hess value "',trim(kv%rawvalue), &
+          &  '": use "bhess" or "ohess"'
+          call creststop(status_config)
+        end select
 
       case ('entropy_model','svib_model')
         select case (kv%value_c)

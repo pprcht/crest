@@ -377,7 +377,7 @@ end subroutine rdfreq_orca_hess
 !=========================================================================================!
 
 subroutine thermo_wrap_new(env,pr,nat,at,xyz,dirname, &
-        &  nt,temps,et,ht,gt,stot,bhess,spart,symnum)
+        &  nt,temps,et,ht,gt,stot,bhess,spart,symnum,ohess,rmsdout)
 !*********************************************
 !* Wrapper for a Hessian calculation to get
 !* the thermodynamics of the molecule.
@@ -391,7 +391,7 @@ subroutine thermo_wrap_new(env,pr,nat,at,xyz,dirname, &
   use iomod
   use strucrd
   use thermochem_module
-  use bhess_module,only:bhess_frequencies
+  use bhess_module,only:bhess_frequencies,ohess_frequencies
   implicit none
   !> INPUT
   type(systemdata) :: env
@@ -410,8 +410,12 @@ subroutine thermo_wrap_new(env,pr,nat,at,xyz,dirname, &
   real(wp),intent(out) :: stot(nt)  !> entropy in cal/molK
   real(wp),intent(out),optional :: spart(3,nt) !> S(tr), S(rot), S(vib) in cal/molK
   real(wp),intent(out),optional :: symnum      !> rotational symmetry number
+  logical,intent(in),optional :: ohess         !> tight opt.+Hessian instead of bhess
+  real(wp),intent(out),optional :: rmsdout     !> RMSD (A) of the optimized structure (ohess)
   !> LOCAL
   type(coord) :: mol,molh
+  logical :: useohess
+  real(wp) :: rmsdval
   type(calcdata) :: calctmp
   real(wp) :: kpush
   character(len=10) :: atmp
@@ -458,7 +462,15 @@ subroutine thermo_wrap_new(env,pr,nat,at,xyz,dirname, &
 
 !>-- numerical Hessian
 
-  if (bhess) then
+  useohess = .false.
+  if (present(ohess)) useohess = ohess
+  if (useohess) then
+!>-- tight optimization and Hessian; thermo at the optimized geometry
+    call ohess_frequencies(mol,calctmp,molh,freq,rmsdval,io)
+    if (io /= 0) return
+    mol%xyz = molh%xyz
+    if (present(rmsdout)) rmsdout = rmsdval
+  else if (bhess) then
 !>-- RMSD-biased Hessian; thermo at the geometry of the Hessian
     call bhess_frequencies(mol,calctmp,molh,freq,kpush,io,.false.)
     if (io /= 0) return
@@ -502,7 +514,7 @@ subroutine calcSrrhoav(env,ensname)
   implicit none
   interface
     subroutine thermo_wrap_new(env,pr,nat,at,xyz,dirname, &
-            &  nt,temps,et,ht,gt,stot,bhess,spart,symnum)
+            &  nt,temps,et,ht,gt,stot,bhess,spart,symnum,ohess,rmsdout)
       use crest_parameters,only:wp
       use crest_data
       implicit none
@@ -518,6 +530,8 @@ subroutine calcSrrhoav(env,ensname)
       real(wp),intent(out) :: et(nt),ht(nt),gt(nt),stot(nt)
       real(wp),intent(out),optional :: spart(3,nt)
       real(wp),intent(out),optional :: symnum
+      logical,intent(in),optional :: ohess
+      real(wp),intent(out),optional :: rmsdout
     end subroutine thermo_wrap_new
   end interface
   !> INPUT
@@ -543,6 +557,9 @@ subroutine calcSrrhoav(env,ensname)
   real(wp),allocatable :: symatt(:)     !> rotational symmetry number per structure
   real(wp),allocatable :: bspart(:,:)   !> S(tr), S(rot), S(vib) of the bhess reference
   real(wp) :: bsym
+  real(wp) :: refrmsd             !> RMSD (A) of the optimized reference (ohess)
+  logical :: refohess             !> reference from tight opt.+Hessian instead of bhess
+  character(len=20) :: reftag     !> 'bhess' or 'opt+Hessian' for printouts
   real(wp),allocatable :: gav(:)
   real(wp),allocatable :: pdum(:)
   real(wp) :: psum,emin,sdum
@@ -564,6 +581,7 @@ subroutine calcSrrhoav(env,ensname)
   real(wp),parameter :: Tref = 298.15  !> room temperature is reference
   real(wp),parameter :: kcal = autokcal
   character(len=*),parameter :: srrho_table_file = 'crest_srrho.txt'
+  real(wp),parameter :: ohess_rmsd_warn = 0.1_wp  !> A, same target as bhess
 
 !>--- Hessians without constraints (e.g. the automatic GFN-FF bond constraints of the
 !>    MDs), as in the xtb --ohess/--bhess calls of earlier versions; -avchess keeps them
@@ -754,6 +772,13 @@ subroutine calcSrrhoav(env,ensname)
 !=========================================================================================!
 !==== after this point p now contains the correct populations based on free energies =====!
 !=========================================================================================!
+!>--- reference Hessian: bhess (default, legacy) or tight opt.+Hessian (--refhess ohess)
+  refohess = env%thermo%refohess.and..not.env%legacy
+  if (refohess) then
+    reftag = 'opt+Hessian'
+  else
+    reftag = 'bhess'
+  end if
 !>--- S_avRRHO must be calculated relative to the actual DFT reference structure
 !>--- the corresponding frequencies can be calculated with bhess.
 !>--- Without an explicit reference (TOML input, --rrhoav) the input structure is used.
@@ -762,24 +787,46 @@ subroutine calcSrrhoav(env,ensname)
       env%emtd%nat = env%ref%nat
       env%emtd%at = env%ref%at
       env%emtd%xyz = env%ref%xyz/aatoau
+      if (allocated(env%inputcoords)) then
+        env%emtd%fromfile = env%inputcoords
+      else
+        env%emtd%fromfile = 'input structure'
+      end if
     end if
   end if
   if (env%emtd%bhess.and.allocated(env%emtd%xyz)) then
     allocate (bsatt(nt),bspart(3,nt),source=0.0_wp)
     bsym = 0.0_wp
+    refrmsd = 0.0_wp
     allocate (et(nt),ht(nt),gt(nt))
-    write (stdout,'(1x,a)',advance='no') 'calculating reference S (bhess) ... '
+    if (refohess) then
+      write (stdout,'(1x,a)',advance='no') 'calculating reference S (opt+Hessian) ... '
+    else
+      write (stdout,'(1x,a)',advance='no') 'calculating reference S (bhess) ... '
+    end if
     flush (stdout)
     if (env%legacy) then
       call thermo_wrap(env,.false.,env%emtd%nat,env%emtd%at,  &
     &    env%emtd%xyz,'BHESS',nt,temps,et,ht,gt,bsatt,.true.)
     else
       call thermo_wrap_new(env,.false.,env%emtd%nat,env%emtd%at,  &
-    &    env%emtd%xyz,'BHESS',nt,temps,et,ht,gt,bsatt,.true.,bspart,bsym)
+    &    env%emtd%xyz,'BHESS',nt,temps,et,ht,gt,bsatt,.true.,bspart,bsym, &
+    &    ohess=refohess,rmsdout=refrmsd)
     end if
     if (.not.env%keepModef) call rmrf('BHESS')
     deallocate (gt,ht,et)
-    write (stdout,'(a9)') 'done.'
+    if (refohess) then
+      write (stdout,'(1x,a)') 'done.'
+    else
+      write (stdout,'(a9)') 'done.'
+    end if
+!>--- the optimized reference is no longer the given structure
+    if (refohess.and.refrmsd > ohess_rmsd_warn) then
+      write (stdout,'(1x,a,a,f6.3,a,f4.2,a)') colorify('**WARNING**','yellow'), &
+      &  ' the optimized reference deviates by',refrmsd,' Å RMSD from the input (>', &
+      &  ohess_rmsd_warn,' Å)'
+      write (stdout,'(13x,a)') 'Sref is that of a different structure than the one given.'
+    end if
   end if
 !>--- average S_rrho with CORRECT populations
   allocate (sref(nt),source=0.0_wp)
@@ -811,7 +858,7 @@ subroutine calcSrrhoav(env,ensname)
 
   if (env%emtd%bhess.and.allocated(env%emtd%xyz)) then
     write (stdout,*)
-    call underline('Coordinates for the bhess reference structure (Ångström):')
+    call underline('Coordinates for the '//trim(reftag)//' reference structure (Ångström):')
     call wrxyz(stdout,env%emtd%nat,env%emtd%at,env%emtd%xyz)
     write (stdout,*) '-----------------------------------------------------------'
     write (stdout,'(1x,a,a,a)') 'as read from <',env%emtd%fromfile,'>'
@@ -822,7 +869,12 @@ subroutine calcSrrhoav(env,ensname)
       write (stdout,'(1x,a,f16.6,a)') 'RMSD(heavy) =',rmsdval,' Å'
       write (stdout,*)
     end if
-    write (stdout,'(1x,a)') 'msRRHO(bhess) reference entropies:'
+    if (refohess) then
+      write (stdout,'(1x,a)') 'This is the input; Sref is taken at its tightly optimized geometry,'
+      write (stdout,'(1x,a,f9.6,a)') 'RMSD(optimized vs. input) =',refrmsd,' Å'
+      write (stdout,*)
+    end if
+    write (stdout,'(1x,a)') 'msRRHO('//trim(reftag)//') reference entropies:'
     do i = 1,nt
       write (stdout,'(2x,f10.2,2x,f16.6)') temps(i),bsatt(i)
     end do
@@ -943,7 +995,7 @@ contains
     if (allocated(bspart)) then
       ref = bspart(:,jr)
       refsym = bsym
-      refname = 'reference (bhess)'
+      refname = 'reference ('//trim(reftag)//')'
     else
       ref = spatt(:,pindex(1),jr)
       refsym = symatt(pindex(1))

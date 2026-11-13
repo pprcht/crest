@@ -393,6 +393,7 @@ subroutine confscript_morehelp(flag)
     call help_opt('-pcap <int>',fw,'Max structures used in property calculations')
     call help_opt('-printpop',fw,'Print Boltzmann populations at every temperature')
     call help_opt('-avbhess',fw,'Use Boltzmann-averaged Hessian in rrhoav')
+    call help_opt('-refhess <bhess|ohess>',fw,'Reference Hessian: biased (default) or tight opt.+Hessian')
     write (stdout,*)
 
     ! ── QCG ──────────────────────────────────────────────────────────────

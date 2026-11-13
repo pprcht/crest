@@ -312,6 +312,7 @@ module crest_data
     real(wp) :: ptot = 0.9d0       !> population sthreshold
     integer  :: pcap = 50000       !> limit number of structures
     logical :: avbhess = .false.   !> use bhess in the msRRHO average calc. for all structures (expensive!)
+    logical :: refohess = .false.  !> msRRHO reference from tight opt.+Hessian instead of bhess
     logical :: constrhess = .false. !> apply constraints in rrhoav?
     logical :: printpop = .false. !> print a file with populations at different T
     character(len=:),allocatable :: emodel

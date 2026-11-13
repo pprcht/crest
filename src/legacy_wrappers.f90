@@ -428,6 +428,29 @@ subroutine thermo_wrap(env,pr,nat,at,xyz,dirname, &
   use crest_parameters,only:wp
   use crest_data
   implicit none
+  interface
+    !> explicit, because thermo_wrap_new has optional arguments
+    subroutine thermo_wrap_new(env,pr,nat,at,xyz,dirname, &
+            &  nt,temps,et,ht,gt,stot,bhess,spart,symnum,ohess,rmsdout)
+      use crest_parameters,only:wp
+      use crest_data
+      implicit none
+      type(systemdata) :: env
+      logical,intent(in) :: pr
+      integer,intent(in) :: nat
+      integer,intent(inout) :: at(nat)
+      real(wp),intent(inout) :: xyz(3,nat)
+      character(len=*) :: dirname
+      integer,intent(in)  :: nt
+      real(wp),intent(in)  :: temps(nt)
+      logical,intent(in) :: bhess
+      real(wp),intent(out) :: et(nt),ht(nt),gt(nt),stot(nt)
+      real(wp),intent(out),optional :: spart(3,nt)
+      real(wp),intent(out),optional :: symnum
+      logical,intent(in),optional :: ohess
+      real(wp),intent(out),optional :: rmsdout
+    end subroutine thermo_wrap_new
+  end interface
   !> INPUT
   type(systemdata) :: env
   logical,intent(in) :: pr

@@ -2825,6 +2825,21 @@ subroutine parseflags(env,arg,nra)
         processedarg(i) = .true.
         env%thermo%avbhess = .true. !> use bhess in rrhoav for all structures (expensive)
 
+      case ('-refhess')            !> Hessian of the msRRHO reference: bhess or tight opt.+Hessian
+        processedarg(i) = .true.
+        ctmp = lowercase(trim(arg1))
+        select case (ctmp)
+        case ('bhess')
+          env%thermo%refohess = .false.
+        case ('ohess','opt')
+          env%thermo%refohess = .true.
+        case default
+          write (stdout,'(/,a,a,a,a)') colorify('**ERROR**','red'),' invalid --refhess value "', &
+          &  trim(arg1),'": use bhess or ohess'
+          call creststop(status_config)
+        end select
+        processedarg(i+1) = .true.
+
       case ('-avchess')
         processedarg(i) = .true.
         env%thermo%constrhess = .true.   !> apply constraints during rrhoav routine

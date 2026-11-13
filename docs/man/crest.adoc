@@ -409,6 +409,12 @@ The following flags apply constraints to *all* calculations made by CREST.
 *-avbhess*::
   Use a Boltzmann-averaged Hessian in the rrhoav property calculation.
 
+*-refhess* _bhess_|_ohess_::
+  Hessian of the msRRHO reference structure. _bhess_ (default) uses the RMSD-biased Hessian,
+  which keeps the reference within 0.1 Å of the input. _ohess_ optimizes the reference tightly
+  and takes a regular Hessian there; a warning is printed if the optimized structure deviates
+  by more than 0.1 Å RMSD from the input. TOML: `ref_hess` in the `[thermo]` block.
+
 === Quantum Cluster Growth (QCG)
 
 General usage: *crest* _solute_ *-qcg* _solvent_ [_options_]
