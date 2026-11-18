@@ -2704,13 +2704,14 @@ subroutine cregen_pr2(ch,env,nall,ng,degen,er)
   real(wp),intent(in) :: er(nall)
   integer :: ich,chref,och,och2
   integer :: i,j,k
-  real(wp),allocatable :: erel(:),egrp(:)
+  real(wp),allocatable :: erel(:),egrp(:),pconf(:)
   real(wp),allocatable :: p(:),pg(:),paccu(:)
   real(wp) :: eref,T
   character(len=40),allocatable :: origin(:)
   integer :: a,b
   logical :: ex,abbrev,print_placeholder
   real(wp) :: A0,eav,g,s,ss,beta,elow
+  real(wp) :: sconf,ssconf
   integer,parameter :: printlimit = 100
 
   allocate (origin(nall),erel(nall),p(nall))
@@ -2817,6 +2818,22 @@ subroutine cregen_pr2(ch,env,nall,ng,degen,er)
   s = -1000.0d0*4.184*g/T
   ss = -1000.0d0*g/T
 
+  !>-- the same, but only for the unique conformers (rough Sconf estimate)
+  allocate (egrp(ng),pconf(ng),source=0.0_wp)
+  do i = 1,ng
+    a = degen(2,i)
+    egrp(i) = (er(a)-eref)*autokcal
+  end do
+  call boltz(ng,T,egrp,pconf)
+  A0 = 0
+  do i = 1,ng
+    A0 = A0+pconf(i)*log(pconf(i)+1.d-12)
+  end do
+  deallocate (pconf,egrp)
+  ssconf = -1000.0d0*((1.0d0/beta)*A0)/T
+  sconf = 4.184d0*ssconf
+  env%emtd%sapprox = ssconf  !> save for entropy mode
+
   write (och,'(80("*"))')
   write (och,'("Statistics for *THIS* ensemble:")')
   write (och,'(35("-"))')
@@ -2832,6 +2849,7 @@ subroutine cregen_pr2(ch,env,nall,ng,degen,er)
     write (och,'(" Ensemble entropy (cal/mol K)",t42,":",2x,F14.8)') ss
   else
     write (och,'(" Ensemble entropy (J/mol K, cal/mol K)",t42,":",2x,2F9.3)') s,ss
+    write (och,'(" Conformer entropy (J/mol K, cal/mol K)",t42,":",2x,2F9.3)') sconf,ssconf
   end if
   write (och,'(" Ensemble free energy (kcal/mol)",t42,":",2x,F14.8)') g
   write (och,'(" Population of lowest strucure",t42,":",2x,F9.3," %")') pg(1)*100.d0
@@ -2850,23 +2868,14 @@ subroutine cregen_pr2(ch,env,nall,ng,degen,er)
     if (paccu(j) >= 0.95_wp) exit
   end do
   write (och,'(" 95% accum.population for groups",t42,":",6x,"1 - ",i0)') i
-
-  !>-- some ensemble data, entropy and G (including only unique conformers)
-  allocate (egrp(ng),source=0.0_wp)
-  do i = 1,ng
-    a = degen(2,i)
-    egrp(i) = (er(a)-eref)*autokcal
-  end do
-  call boltz(ng,T,egrp,pg)
-  A0 = 0
-  do i = 1,ng
-    A0 = A0+pg(i)*log(pg(i)+1.d-12)
-  end do
-  deallocate (egrp)
-  beta = 1.0d0/(T*8.314510/4.184/1000.+1.d-14)
-  g = (1.0d0/beta)*A0
-  ss = -1000.0d0*g/T
-  env%emtd%sapprox = ss  !> save for entropy mode
+  if (.not.env%QCG) then
+    write (och,'(a)') ' NOTE: The ensemble entropy treats every structure (i.e., all rotamers) as a'
+    write (och,'(a)') '       separate state. The conformer entropy uses only the unique conformers'
+    write (och,'(a)') '       with electronic energies and unit degeneracies (mirror images are not'
+    write (och,'(a)') '       counted twice) and is a rough estimate of Sconf for this ensemble.'
+    write (och,'(a)') '       It is usually not converged w.r.t. the sampling; use the entropy'
+    write (och,'(a)') '       runtype (--entropy) if Sconf is the target property.'
+  end if
 
   write (och,'(80("*"))')
 
