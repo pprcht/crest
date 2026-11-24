@@ -1669,6 +1669,20 @@ contains  !>--- Module routines start here
           write (iunit,fmt4) 'MACE-MP foundation model (Materials Project)'
         case ('mace')
           write (iunit,fmt4) 'Custom MACE model'
+        case ('mace_polar')
+          write (iunit,fmt4) 'MACE-POLAR electrostatic model'
+        case ('nequip')
+          write (iunit,fmt4) 'NequIP model'
+        case ('allegro')
+          write (iunit,fmt4) 'Allegro model'
+        case ('deepmd')
+          write (iunit,fmt4) 'DeePMD-kit model'
+        case ('schnet')
+          write (iunit,fmt4) 'SchNetPack model'
+        case ('custom')
+          write (iunit,fmt4) 'Custom ASE calculator'
+        case ('openmm')
+          write (iunit,fmt4) 'OpenMM classical force field'
         case ('lj')
           write (iunit,fmt4) 'Lennard-Jones potential'
         case ('dummy')
@@ -1704,6 +1718,19 @@ contains  !>--- Module routines start here
             else
               write (iunit,fmt3) atmp,'medium (default)'
             end if
+          end if
+        case ('openmm')
+          if (allocated(self%MPAR%ommsource)) then
+            write (atmp,*) 'Force-field format'
+            write (iunit,fmt3) atmp,trim(self%MPAR%ommsource)
+          end if
+          if (allocated(self%MPAR%ommtop)) then
+            write (atmp,*) 'Topology file'
+            write (iunit,fmt3) atmp,trim(self%MPAR%ommtop)
+          end if
+          if (allocated(self%MPAR%ommcoord)) then
+            write (atmp,*) 'Coordinate file'
+            write (iunit,fmt3) atmp,trim(self%MPAR%ommcoord)
           end if
         case default
           if (allocated(self%MPAR%modelpath)) then
@@ -1839,6 +1866,7 @@ contains  !>--- Module routines start here
       use_mult = (self%id == jobtype%orca)
       if (self%id == jobtype%mlip .and. allocated(self%MPAR%backend)) then
         if (trim(self%MPAR%backend) == 'uma') use_mult = .true.
+        if (trim(self%MPAR%backend) == 'mace_polar') use_mult = .true.
       end if
       if (use_mult) then
         write (atmp,*) 'Multiplicity'

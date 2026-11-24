@@ -458,6 +458,24 @@ contains !> MODULE PROCEDURES START HERE
     case ('mlip_uma_task','mlip_umatask')
       job%MPAR%umatask = kv%value_c
 
+    case ('mlip_omm_source')
+      job%MPAR%ommsource = kv%value_c
+
+    case ('mlip_omm_coord')
+      job%MPAR%ommcoord = kv%value_c
+
+    case ('mlip_omm_top','mlip_omm_topology')
+      job%MPAR%ommtop = kv%value_c
+
+    case ('mlip_omm_param')
+      job%MPAR%ommparam = kv%value_c
+
+    case ('mlip_omm_include_dir')
+      job%MPAR%ommincdir = kv%value_c
+
+    case ('mlip_omm_config')
+      job%MPAR%ommconfig = kv%value_c
+
     case ('orca_cmd')
       job%id = jobtype%orca
       job%ORCA%cmd = kv%value_c

@@ -14,7 +14,7 @@ checkouts).
 | [`gfnff`](https://github.com/pprcht/gfnff) | A GFN-FF standalone library | `-DWITH_GFNFF=true` (default) | `v0.3.1` (`232aa69`) | ✅ | ✅ | ✅ |
 | [`libpvol`](https://github.com/pprcht/libpvol) | Molecular volume/surface library (PV, XHCFF) | `-DWITH_LIBPVOL=true` (default) | branch `build-update` (`010bdda`) | ✅ | ✅ | ✅ |
 | [`lwoniom`](https://github.com/crest-lab/lwoniom) | A lightweight ONIOM implementation | `-DWITH_LWONIOM=true` (default) | `v0.0.1` (`ab66c7e`) | ✅ | ✅ | ✅ |
-| [`fmlip_relay`](https://github.com/pprcht/fmlip-relay) | Relay interface to the fmlip ML/IP potential | `-DWITH_FMLIP_RELAY=true` (default) | branch `main` (`1f29707`) | ✅ | ✅ | ✅ |
+| [`fmlip_relay`](https://github.com/pprcht/fmlip-relay) | Relay interface to the fmlip ML/IP potential | `-DWITH_FMLIP_RELAY=true` (default) | `v0.1.0` (`67eec12`) | ✅ | ✅ | ✅ |
 
 **Transitive dependencies** (pulled in automatically by the above — mostly
 through `tblite` — with no separate CREST build option):
@@ -30,7 +30,7 @@ through `tblite` — with no separate CREST build option):
 | [`mstore`](https://github.com/grimme-lab/mstore) | Molecular structure store (unit-test data) | `tblite` (tests) | `v0.3.0` (`663245d`) | ✅ | ✅ | ✅ |
 | [`test-drive`](https://github.com/fortran-lang/test-drive) | Lightweight unit-testing framework | tests | `v0.6.1` (`c506771`) | ✅ | ✅ | ✅ |
 
-> Note: `libpvol` and `fmlip_relay` have no tagged releases yet, so they track a
+> Note: `libpvol` has no tagged releases yet, so it tracks a
 > branch tip (commit shown). `jonquil` is not a CREST submodule — its version is
 > whatever `mctc-lib` pins via a wrap-redirect.
 

@@ -3,7 +3,7 @@
 # the submodule is checked out under subprojects/fmlip_relay/.
 [wrap-git]
 url = https://github.com/pprcht/fmlip-relay
-revision = 1f297071f28ae6725aa693cac93ff8b3c84f6020
+revision = 67eec123810cee794f5b8593fcbfe0e5960e3db5
 clone-recursive = true
 
 [provide]

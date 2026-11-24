@@ -34,10 +34,11 @@ module mlip_sc
   private
 
   character(len=*),parameter :: basebin = 'fmlip-relay-server'
+  integer,parameter :: default_base_port = 54320
 
   public :: mlip_params
   type :: mlip_params
-    integer :: BASE_PORT = 54320
+    integer :: BASE_PORT = default_base_port
     integer :: TIMEOUT_SEC = 120
     character(len=:),allocatable :: backend
     character(len=:),allocatable :: modelpath
@@ -47,6 +48,13 @@ module mlip_sc
     !> FairChem UMA backend options (--backend uma)
     character(len=:),allocatable :: umamodel  !> checkpoint, e.g. uma-s-1p2 (default), uma-m-1
     character(len=:),allocatable :: umatask   !> task head: omol | omat | omc | oc20 | odac
+    !> OpenMM backend options (--backend openmm), classical force fields
+    character(len=:),allocatable :: ommsource  !> input format: AMBER | GROMACS | CHARMM | OPENCG
+    character(len=:),allocatable :: ommcoord   !> coordinate file (inpcrd, gro, pdb, ...)
+    character(len=:),allocatable :: ommtop     !> topology file (prmtop, top, psf)
+    character(len=:),allocatable :: ommparam   !> CHARMM parameter files, space-separated
+    character(len=:),allocatable :: ommincdir  !> GROMACS include directory
+    character(len=:),allocatable :: ommconfig  !> createSystem options (.json/.yaml)
     integer :: max_threads = 0 !> CPU thread cap per server (--max-threads), synced from
                                !> the level's threads setting; <1 = unset (inherit env)
     integer :: iid = 0
@@ -69,14 +77,30 @@ contains  !>--- Module routines start here
 !========================================================================================!
 
   subroutine fmlip_relay_init(MPAR,iid)
+    !*******************************************************
+    !* Assemble the fmlip-relay-server command for the
+    !* selected backend and spawn server instance iid.
+    !* Returns immediately if that instance already answers
+    !* a ping. Without a user-set base port the server picks
+    !* a free port itself (--port 0) and announces it.
+    !*******************************************************
     type(mlip_params),intent(inout) :: MPAR
     integer,intent(in) :: iid
-    integer :: io,tmpport
-    character(len=256) :: cmd,cmd_0,cmd_1
+    integer :: io,tmpport,i,j
+    character(len=1000) :: cmd,cmd_0,cmd_1
 #ifdef WITH_FMLIP_RELAY
     if (.not.allocated(MPAR%backend)) then
       write (stdout,*)
       write (stdout,*) '** ERROR ** No model backend selected for MLIP'
+      write (stdout,*)
+      call creststop(20)
+    end if
+
+    !> check if we have limitations for parallelity
+    if (iid < 1.or.iid > MLIP_MAX_INSTANCES) then
+      write (stdout,*)
+      write (stdout,*) '** ERROR ** exeeding the max number of parallel socket servers for MLIPs '
+      write (stdout,*) ' Please request fewer than '//to_str(MLIP_MAX_INSTANCES)
       write (stdout,*)
       call creststop(20)
     end if
@@ -97,23 +121,16 @@ contains  !>--- Module routines start here
       call creststop(20)
     end if
 
-    !> check if we have limitations for parallelity
-    if (iid > MLIP_MAX_INSTANCES) then
-      write (stdout,*)
-      write (stdout,*) '** ERROR ** exeeding the max number of parallel socket servers for MLIPs '
-      write (stdout,*) ' Please request fewer than '//to_str(MLIP_MAX_INSTANCES)
-      write (stdout,*)
-      call creststop(20)
+    !>-- port: unless the user fixed a base port, let the OS assign a free
+    !>   one (--port 0). The server announces it and mlip_init picks it up,
+    !>   so concurrent CREST runs on one machine can not collide.
+    if (MPAR%BASE_PORT == default_base_port) then
+      tmpport = 0
+    else
+      tmpport = MPAR%BASE_PORT+iid
     end if
-
-    !> options prepping
-    tmpport = MPAR%BASE_PORT+iid
-    !> with the default base port, two CREST runs on one machine would both
-    !> ask for 54321 and the second server could not bind it; offset by PID
-    if (MPAR%BASE_PORT == 54320) then
-      tmpport = tmpport+MLIP_MAX_INSTANCES*mod(get_pid(),40)
-    end if
-    write (cmd_1,'("--dtype float64")')
+    !>-- --exit-on-disconnect: the server stops if CREST dies without QUIT
+    write (cmd_1,'(a,1x,i0,1x,a)') '--port',tmpport,'--exit-on-disconnect --dtype float64'
     !> cap the server's CPU inference threads (torch/BLAS pools) to the
     !> per-level core reservation so parallel instances don't oversubscribe
     if (MPAR%max_threads > 0) then
@@ -137,36 +154,75 @@ contains  !>--- Module routines start here
         if (allocated(MPAR%modelsize)) cmd_0 = trim(cmd_0)//' --mace-model '//trim(MPAR%modelsize)
       end if
       if (allocated(MPAR%device)) cmd_0 = trim(cmd_0)//' --device '//trim(MPAR%device)
-      write (cmd,'(a,1x,a,1x,i0,1x,a,1x,a)') basebin,'--port',tmpport,trim(adjustl(cmd_0)),trim(cmd_1)
 
     case ('uma')
       !> FairChem UMA foundation model (fairchem-core v2). Charge and spin
       !> multiplicity are forwarded per-call via the relay protocol; only the
       !> checkpoint, task head and torch device are fixed at server startup.
-      cmd_0 = ''
+      cmd_0 = '--backend uma'
       if (allocated(MPAR%umamodel)) cmd_0 = trim(cmd_0)//' --uma-model '//trim(MPAR%umamodel)
       if (allocated(MPAR%umatask))  cmd_0 = trim(cmd_0)//' --uma-task '//trim(MPAR%umatask)
       if (allocated(MPAR%device))   cmd_0 = trim(cmd_0)//' --device '//trim(MPAR%device)
-      write (cmd,'(a,1x,a,1x,i0,1x,a,1x,a,1x,a)') basebin,'--port',tmpport, &
-        & '--backend uma',trim(adjustl(cmd_0)),trim(cmd_1)
+
+    case ('openmm')
+      !>-- classical force field through OpenMM; mlip_device selects the
+      !>   OpenMM platform (cpu | cuda | opencl | reference)
+      if (.not.allocated(MPAR%ommsource).or..not.allocated(MPAR%ommcoord) &
+        & .or..not.allocated(MPAR%ommtop)) then
+        write (stdout,*)
+        write (stdout,*) '** ERROR ** the openmm backend needs mlip_omm_source, mlip_omm_coord and mlip_omm_top'
+        write (stdout,*)
+        call creststop(20)
+      end if
+      call require_file(MPAR%ommcoord)
+      call require_file(MPAR%ommtop)
+      cmd_0 = '--backend openmm --omm-source '//trim(MPAR%ommsource)// &
+        & ' --omm-coord '//trim(MPAR%ommcoord)//' --omm-top '//trim(MPAR%ommtop)
+      if (allocated(MPAR%ommparam)) then
+        !>-- one --omm-param per whitespace-separated file
+        i = 1
+        do while (i <= len_trim(MPAR%ommparam))
+          if (MPAR%ommparam(i:i) == ' ') then
+            i = i+1
+            cycle
+          end if
+          j = index(MPAR%ommparam(i:),' ')
+          if (j == 0) then
+            j = len_trim(MPAR%ommparam)
+          else
+            j = i+j-2
+          end if
+          call require_file(MPAR%ommparam(i:j))
+          cmd_0 = trim(cmd_0)//' --omm-param '//MPAR%ommparam(i:j)
+          i = j+1
+        end do
+      end if
+      if (allocated(MPAR%ommincdir)) cmd_0 = trim(cmd_0)//' --omm-include-dir '//trim(MPAR%ommincdir)
+      if (allocated(MPAR%ommconfig)) then
+        call require_file(MPAR%ommconfig)
+        cmd_0 = trim(cmd_0)//' --omm-config '//trim(MPAR%ommconfig)
+      end if
+      if (allocated(MPAR%device)) cmd_0 = trim(cmd_0)//' --device '//trim(MPAR%device)
 
     case default
-
+      !>-- model-file backends (mace, mace_polar, nequip, allegro, deepmd,
+      !>   schnet, custom) and backends without a model (lj, dummy)
+      cmd_0 = '--backend '//trim(MPAR%backend)
       if (allocated(MPAR%modelpath)) then
-        if (.not.file_exists(MPAR%modelpath)) then
-          write (stdout,*)
-          write (stdout,*) '** ERROR ** model path allocated but can not find '//trim(MPAR%modelpath)
-          write (stdout,*)
-          call creststop(20)
+        !>-- mace_polar also takes a model key (polar-1-s) or URL, not only a file
+        if (trim(MPAR%backend) /= 'mace_polar') then
+          if (.not.file_exists(MPAR%modelpath)) then
+            write (stdout,*)
+            write (stdout,*) '** ERROR ** model path allocated but can not find '//trim(MPAR%modelpath)
+            write (stdout,*)
+            call creststop(20)
+          end if
         end if
-        write (cmd,'(a,1x,a,1x,i0,2(1x,a,1x,a),1x,a)') basebin,'--port',tmpport,'--backend', &
-          & trim(MPAR%backend),'--model',trim(MPAR%modelpath),trim(cmd_1)
-      else
-        !> no model path (e.g. lj, dummy backends that need no model file)
-        write (cmd,'(a,1x,a,1x,i0,1x,a,1x,a,1x,a)') basebin,'--port',tmpport, &
-          & '--backend',trim(MPAR%backend),trim(cmd_1)
+        cmd_0 = trim(cmd_0)//' --model '//trim(MPAR%modelpath)
       end if
+      if (allocated(MPAR%device)) cmd_0 = trim(cmd_0)//' --device '//trim(MPAR%device)
     end select
+    cmd = basebin//' '//trim(adjustl(cmd_0))//' '//trim(cmd_1)
 
     !> spawn the server and verify
     call mlip_init(iid,tmpport,trim(cmd)//' 2>/dev/null',MPAR%TIMEOUT_SEC,io)
@@ -192,6 +248,20 @@ contains  !>--- Module routines start here
     call creststop(20)
 #endif
   end subroutine fmlip_relay_init
+
+  subroutine require_file(fname)
+    !***********************************************
+    !* Stop with an error if an input file needed by
+    !* the MLIP server does not exist.
+    !***********************************************
+    character(len=*),intent(in) :: fname
+    if (.not.file_exists(trim(fname))) then
+      write (stdout,*)
+      write (stdout,*) '** ERROR ** can not find MLIP input file '//trim(fname)
+      write (stdout,*)
+      call creststop(20)
+    end if
+  end subroutine require_file
 
   subroutine mlip_engrad_core(mol,MPAR,energy,gradient,iostatus, &
       &                       charge,spin,iid)
