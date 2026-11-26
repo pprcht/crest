@@ -248,6 +248,11 @@ subroutine confscript_morehelp(flag)
     call help_opt('-refine <method>',fw,'Post-process conformers at a higher level (single step)')
     call help_opt('-optlev <level>',fw,'Optimization convergence level for ALL semiempirical calculations')
     write (stdout,'(9x,a)') '<level> = crude, vloose, loose, normal, tight, vtight, extreme'
+    call help_opt('-optengine <name>',fw,'Geometry optimizer: ancopt (default), ancopt-trust, intopt, auto,')
+    write (stdout,'(28x,a)') 'lbfgs, rfo, newton, gd'
+    call help_opt('-anctrust',fw,'Trust-radius ANCopt variant (-noanctrust: classic ANCopt)')
+    call help_opt('-intopt',fw,'Internal-coordinate optimizer (falls back to ANCopt if needed)')
+    call help_opt('-autoopt',fw,'Automatic choice between intopt and ANCopt per structure')
     call help_opt('-dscal [<factor>]',fw,'Scale dispersion energy in MD/MTD simulations')
     write (stdout,*)
     fw = 22

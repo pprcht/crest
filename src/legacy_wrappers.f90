@@ -250,6 +250,10 @@ subroutine env2calc_modify(env)
     end do
   end if
 
+  !>--- pass on CLI optimizer choice (--optengine, --anctrust, ...)
+  if (env%cli_opt_engine /= -99) env%calc%opt_engine = env%cli_opt_engine
+  if (env%cli_anc_trust >= 0) env%calc%anc%trust = (env%cli_anc_trust == 1)
+
   !>--- pass on CEH guess flag
   if (env%ceh_guess) then
     do i = 1,env%calc%ncalculations

@@ -41,6 +41,16 @@ module ancopt_module
 
   public :: ancopt
 
+!>--- trust-radius ANCopt variant (S. Grimme, 2026; calc%anc%trust)
+!>    trust radius of the RF step in ANC space (bohr): start, bounds
+  real(wp),parameter :: trust_init = 0.5_wp
+  real(wp),parameter :: trust_min = 0.01_wp
+  real(wp),parameter :: trust_max = 1.0_wp
+!>    energy rise (Eh) above which a step is rejected
+  real(wp),parameter :: step_reject_thr = 1.0e-6_wp
+!>    lower bound of the BFGS-updated Hessian diagonal relative to hlow
+  real(wp),parameter :: bfgs_floor_scale = 0.02_wp
+
 !========================================================================================!
 !========================================================================================!
 contains  !> MODULE PROCEDURES START HERE
@@ -111,6 +121,13 @@ contains  !> MODULE PROCEDURES START HERE
     integer :: modef
     logical :: ex,converged,linear
     real(wp) :: estart,esave
+    !> trust-radius variant (all per call, thread-safe)
+    logical :: newanc,have_dfc
+    integer :: micro0,lwk
+    real(wp) :: trad
+    real(wp),allocatable :: hinit(:),dfc(:),dhs(:,:),dhw(:),vcart(:),work(:)
+    !> LAPACK & BLAS
+    external :: dsyev,dgemv,dspr
 
     iostatus = 0
     fail = .false.
@@ -121,7 +138,16 @@ contains  !> MODULE PROCEDURES START HERE
     modef = 0
     call get_optthr(mol%nat,tight,calc,ethr,gthr)
     iupdat = calc%iupdat
-    hlow = calc%hlow_opt !> 0.01 in ancopt, 0.002 too small
+!>--- trust-radius variant only for BFGS minimizations (get_optthr sets
+!>    iupdat=1 for TS searches); everything else stays classic
+    newanc = calc%anc%trust.and.iupdat == 0.and..not.calc%tsopt
+    if (newanc) then
+      hlow = calc%anc%hlow
+      micro0 = calc%anc%micro
+    else
+      hlow = calc%hlow_opt !> 0.01 in ancopt, 0.002 too small
+      micro0 = calc%micro_opt
+    end if
     hmax = calc%hmax_opt
     maxdispl = calc%maxdispl_opt
     s6 = mhset%s6 !> slightly better than 30 for various proteins
@@ -130,7 +156,7 @@ contains  !> MODULE PROCEDURES START HERE
 !> initial number of steps in relax() routine before
 !> new ANC are made by model Hessian
 !> increased during opt.
-    maxmicro = calc%micro_opt
+    maxmicro = micro0
     maxcycle = calc%maxcycle
     if (maxcycle .lt. maxmicro) maxmicro = maxcycle
 
@@ -156,7 +182,7 @@ contains  !> MODULE PROCEDURES START HERE
 !>--- print a summary of settings, if desired
     if (pr) then
       call print_optsummary(calc,tight,nvar,maxcycle,maxmicro, &
-      &                       ethr,gthr,linear,wr)
+      &                       ethr,gthr,linear,wr,hlow_eff=hlow,trust=newanc)
     end if
 
 !>--- initialize OPT object
@@ -164,7 +190,13 @@ contains  !> MODULE PROCEDURES START HERE
     allocate (h(nat3,nat3),hess(nat3*(nat3+1)/2),eig(nat3))
     call OPT%allocate(mol%nat,nvar,hlow,hmax)
     allocate (molopt%at(mol%nat),molopt%xyz(3,mol%nat))
+    if (newanc.and.calc%anc%carry) then
+      allocate (hinit(nvar*(nvar+1)/2),dfc(nat3*(nat3+1)/2),dhs(nvar,nvar), &
+      &         dhw(nvar),vcart(nat3),source=0.0_wp)
+    end if
     !$omp end critical
+    trad = trust_init
+    have_dfc = .false.
 
 !>--- backup coordinates, and starting energy
     molopt%nat = mol%nat
@@ -204,6 +236,8 @@ contains  !> MODULE PROCEDURES START HERE
 !>--- generate model Hessian
       if (pr) write (*,'(/,''generating ANC from model Hessian ...'')')
       call modhes(calc,mhset,molopt%nat,molopt%xyz,molopt%at,hess,pr)
+!>--- add the curvature that the previous ANC set learned to be stiffer
+      if (have_dfc) hess = hess+dfc
 
 !>--- project trans. and rot. from Hessian
       if (.not.linear) then
@@ -228,6 +262,7 @@ contains  !> MODULE PROCEDURES START HERE
         iostatus = -1
         exit ANC_microiter
       end if
+      if (allocated(hinit)) hinit = OPT%hess
 
       esave = etot !> save energy before relaxation
 !>--- call the actual relaxation routine
@@ -236,14 +271,55 @@ contains  !> MODULE PROCEDURES START HERE
 !>    [maxmicro] need to be adapted to not overshoot maxcycle
       call relax(molopt,calc,OPT,iter,maxmicro,etot,grd,  &
             &      ethr,gthr,converged,                  &
-            &      pr,wr,ilog,iostatus,avconv)
+            &      pr,wr,ilog,iostatus,trad,newanc,avconv)
       if (iostatus .ne. 0) then
         if (pr) write (*,*) 'Structure relaxation failed'
         exit ANC_microiter
       end if
 
+      if (newanc.and..not.converged.and.iter < maxcycle) then
+!>--- carry-over: dH = H(updated)-H(initial) in the old ANC basis, keep only
+!>    the positive part (stiffer than the model) so that the new model
+!>    Hessian stays positive definite; transform to Cartesian, packed
+        if (allocated(hinit)) then
+          k = 0
+          do j = 1,nvar
+            do i = 1,j
+              k = k+1
+              dhs(i,j) = OPT%hess(k)-hinit(k)
+              dhs(j,i) = dhs(i,j)
+            end do
+          end do
+          lwk = -1
+          !$omp critical
+          allocate (work(1))
+          !$omp end critical
+          call dsyev('V','U',nvar,dhs,nvar,dhw,work,lwk,info)
+          lwk = max(1,int(work(1)))
+          !$omp critical
+          deallocate (work)
+          allocate (work(lwk))
+          !$omp end critical
+          call dsyev('V','U',nvar,dhs,nvar,dhw,work,lwk,info)
+          !$omp critical
+          deallocate (work)
+          !$omp end critical
+          if (info == 0) then
+            dfc = 0.0_wp
+            do j = 1,nvar
+              if (dhw(j) <= 0.0_wp) cycle
+              call dgemv('n',nat3,nvar,1.0_wp,OPT%B,nat3,dhs(:,j),1,0.0_wp,vcart,1)
+              call dspr('U',nat3,dhw(j),vcart,1,dfc)
+            end do
+            have_dfc = .true.
+          end if
+        end if
+!>--- reset the trust radius with each new ANC set
+        if (calc%anc%treset) trad = min(trad,trust_init)
+      end if
+
 !>--- update max. iterations for next relax() call
-      maxmicro = min(int(float(maxmicro)*1.1_wp),2*calc%micro_opt)
+      maxmicro = min(int(float(maxmicro)*1.1_wp),2*micro0)
 
 !>--- check structural change by RMSD (pre-relax OPT%xyz vs. relaxed molopt)
       molref%xyz = OPT%xyz
@@ -303,6 +379,11 @@ contains  !> MODULE PROCEDURES START HERE
     if (allocated(hess)) deallocate (hess)
     if (allocated(molopt%at)) deallocate (molopt%at)
     if (allocated(molopt%xyz)) deallocate (molopt%xyz)
+    if (allocated(hinit)) deallocate (hinit)
+    if (allocated(dfc)) deallocate (dfc)
+    if (allocated(dhs)) deallocate (dhs)
+    if (allocated(dhw)) deallocate (dhw)
+    if (allocated(vcart)) deallocate (vcart)
     call OPT%deallocate
     !$omp end critical
 
@@ -313,13 +394,17 @@ contains  !> MODULE PROCEDURES START HERE
 
   subroutine relax(mol,calc,OPT,iter,maxmicro,etot,grd,  &
             &      ethr,gthr,converged,                  &
-            &      pr,wr,ilog,iostatus,avconv)
+            &      pr,wr,ilog,iostatus,trad,newanc,avconv)
 !*********************************************************
 !* subroutine relax
 !*
 !* Implements the microiteration relaxation cycles, i.e.,
 !* the update steps and diagonalizations between the
 !* new ANC generation.
+!* With newanc=.true. (trust-radius variant) the step is
+!* controlled by the trust radius trad (inout, bohr in
+!* ANC space), uphill steps are rejected, and single-atom
+!* displacements are capped at calc%anc%amax.
 !*********************************************************
     implicit none
 
@@ -337,8 +422,13 @@ contains  !> MODULE PROCEDURES START HERE
     integer,intent(in) :: ilog
     logical,intent(out) :: converged
     integer,intent(out) :: iostatus
+    real(wp),intent(inout) :: trad
+    logical,intent(in) :: newanc
     type(convergence_log),intent(inout),optional :: avconv
 
+    logical :: rejected
+    real(wp) :: rho,dsold,amx,bfloor
+    real(wp),allocatable :: dxc(:)
     integer :: maxiter
     integer :: iupdat
 
@@ -362,13 +452,9 @@ contains  !> MODULE PROCEDURES START HERE
     real(wp),allocatable :: Uaug(:,:)
     real(wp),allocatable :: Aaug(:)
     real(wp),parameter :: r4dum = 1.e-8
-    real(wp),allocatable :: test_hess(:,:)
     !> LAPACK & BLAS
     external :: dgemv
     real(wp),external :: ddot
-    integer :: q,r,s,nat3 !> ONLY for testing!
-    nat3 = 3*mol%nat
-    allocate (test_hess(nat3,nat3))
 
     iostatus = 0
 
@@ -392,7 +478,14 @@ contains  !> MODULE PROCEDURES START HERE
     npvar = OPT%nvar*(nvar1)/2   !> packed size of Hessian (note the abuse of nvar1!)
     npvar1 = nvar1*(nvar1+1)/2 !> packed size of augmented Hessian
     allocate (Uaug(nvar1,1),eaug(nvar1),Aaug(npvar1),source=0.0_wp)
+    if (newanc) allocate (dxc(OPT%n3),source=0.0_wp)
     !$omp end critical
+!>--- floor for the BFGS diagonal (soft curvatures allowed in trust mode)
+    if (newanc) then
+      bfloor = bfgs_floor_scale*OPT%hlow
+    else
+      bfloor = 1.0e-2_wp
+    end if
 
 !! ========================================================================
     main_loop: do ii = 1,maxmicro
@@ -478,14 +571,38 @@ contains  !> MODULE PROCEDURES START HERE
       !alp = alp_generate(gnorm)
       !write(stdout,*) alp
 
+!>--- trust-radius variant: update the trust radius from the ratio of
+!>    actual to predicted change and reject clearly uphill steps
+      rejected = .false.
+      if (newanc.and.ii > 1) then
+        dsold = norm2(dxold)
+        rho = 1.0_wp
+        if (abs(depred) > 1.0e-12_wp) rho = echng/depred
+        if (echng > 0.0_wp.or.rho < 0.25_wp) then
+          trad = max(trust_min,0.5_wp*min(trad,dsold))
+        else if (rho > 0.75_wp.and.dsold > 0.8_wp*trad) then
+          trad = min(trust_max,2.0_wp*trad)
+        end if
+        if (echng > step_reject_thr) then
+!>--- go back to the previous point, keep the curvature of the rejected step
+          rejected = .true.
+          call bfgs(OPT%nvar,gnorm,gint,gold,dxold,OPT%hess,hdiag_min=bfloor)
+          OPT%coord = OPT%coord-dxold
+          gint = gold
+          gnorm = gnold
+          energy = eold
+          if (pr) write (*,'(3x,"step rejected, new trust radius",f12.6)') trad
+        end if
+      end if
+
 !>------------------------------------------------------------------------
 !> Update the Hessian
 !>------------------------------------------------------------------------
-      if (ii .gt. 1) then
+      if (ii .gt. 1.and..not.rejected) then
 !>--- Hessian update, but only after first iteration (ii > 1)
         select case (iupdat)
         case (0)
-          call bfgs(OPT%nvar,gnorm,gint,gold,dxold,OPT%hess)
+          call bfgs(OPT%nvar,gnorm,gint,gold,dxold,OPT%hess,hdiag_min=bfloor)
         case (1)
           call powell(OPT%nvar,gnorm,gint,gold,dxold,OPT%hess)
         case (2)
@@ -532,6 +649,14 @@ contains  !> MODULE PROCEDURES START HERE
         end if
       end if
 
+!>--- last resort: dense solve (dspevx overwrites Aaug, so rebuild it)
+      if (fail.or.abs(Uaug(nvar1,1)) .lt. 1.e-10) then
+        Aaug(1:npvar) = OPT%hess(1:npvar)
+        Aaug(npvar+1:npvar1-1) = gint(1:OPT%nvar)
+        Aaug(npvar1) = 0.0_wp
+        call solver_rf_dense(nvar1,Aaug,Uaug,eaug,fail)
+      end if
+
 !>--- divide by last element(=λ) to get the displacement vector dx
       if (fail.or.abs(Uaug(nvar1,1)) .lt. 1.e-10) then
         if (pr) write (*,*) "internal rational function error"
@@ -545,6 +670,21 @@ contains  !> MODULE PROCEDURES START HERE
       if (maxd > maxdispl) then
         if (pr) write (*,'(" * rescaling step by",f14.7)') maxdispl/maxd
         displ = maxdispl*displ/maxd
+      end if
+
+      if (newanc) then
+!>--- restrict the step to the trust radius
+        dsnrm = norm2(displ)
+        if (dsnrm > trad) displ = displ*(trad/dsnrm)
+!>--- limit the displacement of any single atom
+        if (calc%anc%amax > 0.0_wp) then
+          call dgemv('n',OPT%n3,OPT%nvar,1.0_wp,OPT%B,OPT%n3,displ,1,0.0_wp,dxc,1)
+          amx = 0.0_wp
+          do j = 1,mol%nat
+            amx = max(amx,norm2(dxc(3*j-2:3*j)))
+          end do
+          if (amx > calc%anc%amax) displ = displ*(calc%anc%amax/amx)
+        end if
       end if
 
 !>--- now some output
@@ -596,6 +736,7 @@ contains  !> MODULE PROCEDURES START HERE
     if (allocated(Uaug)) deallocate (Uaug)
     if (allocated(eaug)) deallocate (eaug)
     if (allocated(Aaug)) deallocate (Aaug)
+    if (allocated(dxc)) deallocate (dxc)
     !$omp end critical
 
     etot = energy

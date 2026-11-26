@@ -37,11 +37,13 @@ module optimize_module
   use hessian_reconstruct
   use newton_raphson_module
   use hr_utils
+  use intopt_module,only:intopt,intopt_organic,intopt_max_covalent_neighbours
   implicit none
   private
 
   public :: optimize_geometry
   public :: print_opt_data
+  public :: select_opt_engine
 
 !========================================================================================!
 !========================================================================================!
@@ -74,6 +76,7 @@ contains  !> MODULE PROCEDURES START HERE
     real(wp),allocatable :: hess(:),g_hess(:), g_hess_full(:,:), int_temps(:)
     logical :: pr2
     character(len=:),allocatable :: logfile_l
+    character(len=:),allocatable :: reason
 
 
     !write(stdout,*) "RUNNING AN OPT"
@@ -122,9 +125,32 @@ contains  !> MODULE PROCEDURES START HERE
       if (pr) write (stdout,'(a)') '> periodic system detected: using L-BFGS optimizer'
       engine = 1
     end if
+!>--- automatic choice between intopt and ANCopt (per structure, local only)
+    if (engine == optengine_auto) then
+      call select_opt_engine(molnew,calc,engine,reason)
+      if (pr) then
+        if (engine == optengine_intopt) then
+          write (stdout,'(a,a)') '> optimizer (automatic choice): intopt (internal coordinates), ',reason
+        else
+          write (stdout,'(a,a)') '> optimizer (automatic choice): ANCopt, ',reason
+        end if
+      end if
+    end if
+!>--- explicit intopt: hand over to ANCopt where it cannot work
+    if (engine == optengine_intopt.and.(calc%nfreeze > 0.or.calc%tsopt)) then
+      if (pr) write (stdout,'(a)') '> intopt: frozen atoms or TS search, using ANCopt instead'
+      engine = optengine_ancopt
+    end if
     select case (engine)
     case (0)
       call ancopt(molnew,calc,etot,grd,pr,wr,iostatus,logfile_l)
+    case (optengine_intopt)
+      call intopt(molnew,calc,etot,grd,pr,wr,iostatus,logfile_l)
+      if (iostatus == -2) then
+!>--- intopt could not set up internal coordinates: no step was taken
+        if (pr) write (stdout,'(a)') '> intopt not applicable to this structure, using ANCopt instead'
+        call ancopt(molnew,calc,etot,grd,pr,wr,iostatus,logfile_l)
+      end if
     case (1)
       !> l-bfgs goes here
       !write(stdout,'(a)') 'L-BFGS currently not implemented'
@@ -240,7 +266,19 @@ contains  !> MODULE PROCEDURES START HERE
     write (ich,'(a,a)',advance='no') ttag,'Optimization engine: '
     select case (calc%opt_engine)
     case (0)
-      write (ich,'(a)') 'ANCOPT'
+      if (calc%anc%trust) then
+        write (ich,'(a)') 'ANCOPT (trust radius)'
+      else
+        write (ich,'(a)') 'ANCOPT'
+      end if
+    case (optengine_intopt)
+      write (ich,'(a)') 'intopt (internal coordinates)'
+    case (optengine_auto)
+      if (calc%anc%trust) then
+        write (ich,'(a)') 'automatic (intopt / ANCOPT (trust radius))'
+      else
+        write (ich,'(a)') 'automatic (intopt / ANCOPT)'
+      end if
     case (1)
       write (ich,'(a)') 'L-BFGS'
     case (2)
@@ -250,7 +288,7 @@ contains  !> MODULE PROCEDURES START HERE
     case default
       write (ich,'(a)') 'Unknown'
     end select
-    if (calc%opt_engine >= 0) then
+    if (calc%opt_engine >= 0.and.calc%opt_engine /= optengine_intopt) then
       write (ich,'(a,a)',advance='no') ttag,'Hessian update type: '
       select case (calc%iupdat)
       case (0)
@@ -275,5 +313,89 @@ contains  !> MODULE PROCEDURES START HERE
   end subroutine print_opt_data
 
 !========================================================================================!
+!========================================================================================!
+  subroutine select_opt_engine(mol,calc,engine,reason)
+    !*******************************************************************
+    !* Automatic choice between intopt and ANCopt for one structure
+    !* (rules after S. Grimme's xtb implementation, 2026).
+    !* intopt is used only for main-group non-metal systems with at
+    !* most six covalent neighbours per atom and at most
+    !* calc%iopt%maxat atoms (calc%iopt%maxat_ff for force-field
+    !* levels), and never with frozen atoms, constraints, ONIOM,
+    !* or TS searches. Otherwise ANCopt.
+    !* Output: engine - optengine_intopt or optengine_ancopt
+    !*         reason - short explanation for the printout
+    !*******************************************************************
+    implicit none
+    type(coord),intent(in) :: mol
+    type(calcdata),intent(in) :: calc
+    integer,intent(out) :: engine
+    character(len=:),allocatable,intent(out) :: reason
+    integer :: i,maxat
+    logical :: ffonly,anylevel
+
+    engine = optengine_ancopt
+    if (calc%tsopt) then
+      reason = 'TS search'
+      return
+    end if
+    if (calc%nfreeze > 0) then
+      reason = 'fixed atoms'
+      return
+    end if
+    if (calc%nconstraints > 0.or.calc%nscans > 0) then
+      reason = 'constraints'
+      return
+    end if
+    if (allocated(calc%ONIOM)) then
+      reason = 'ONIOM setup'
+      return
+    end if
+
+!>--- cost class: force-field levels get the smaller size limit
+    ffonly = .true.
+    anylevel = .false.
+    do i = 1,calc%ncalculations
+      if (.not.calc%calcs(i)%active) cycle
+      select case (calc%calcs(i)%id)
+      case (jobtype%solvation,jobtype%electrostatic,jobtype%penalty, &
+      &     jobtype%libpvol,jobtype%approxg)
+        cycle  !> add-on terms do not decide the cost class
+      case (jobtype%gfnff,jobtype%lj)
+        anylevel = .true.
+      case default
+        anylevel = .true.
+        ffonly = .false.
+      end select
+    end do
+    if (ffonly.and.anylevel) then
+      maxat = calc%iopt%maxat_ff
+    else
+      maxat = calc%iopt%maxat
+    end if
+    if (mol%nat > maxat) then
+      if (ffonly.and.anylevel) then
+        reason = 'system too large for intopt with a force field'
+      else
+        reason = 'system too large for intopt'
+      end if
+      return
+    end if
+
+    do i = 1,mol%nat
+      if (.not.intopt_organic(mol%at(i))) then
+        reason = 'metal or noble-gas atoms'
+        return
+      end if
+    end do
+    if (intopt_max_covalent_neighbours(mol) > 6) then
+      reason = 'more than six covalent neighbours'
+      return
+    end if
+
+    engine = optengine_intopt
+    reason = 'main-group covalent topology'
+  end subroutine select_opt_engine
+
 !========================================================================================!
 end module optimize_module

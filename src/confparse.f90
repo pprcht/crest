@@ -1836,6 +1836,42 @@ subroutine parseflags(env,arg,nra)
         write (stdout,'(2x,a,1x,a,a,es9.2,a)') '--acc',trim(ctmp),' : SCF accuracy ', &
         &  env%scf_acc,' for tblite levels'
 
+      case ('-optengine','-opt-engine','-optalgo')  !> geometry optimizer engine
+        processedarg(i) = .true.
+        if (i+1 .le. nra) then
+          ctmp = arg1
+          call opt_engine_from_string(ctmp,env%cli_opt_engine,j,ex)
+          if (.not.ex) then
+            write (stdout,'(/,a,a,a,a)') colorify('**ERROR**','red'),' unknown --optengine "', &
+            & trim(ctmp),'": use ancopt, ancopt-trust, intopt, auto, lbfgs, rfo, newton or gd'
+            call creststop(status_config)
+          end if
+          if (j >= 0) env%cli_anc_trust = j
+          processedarg(i+1) = .true.
+          write (stdout,'(2x,a,1x,a)') '--optengine :',trim(ctmp)
+        else
+          call parseflags_missing(argument)
+        end if
+
+      case ('-anctrust','-ancopt2')  !> trust-radius ANCopt variant
+        processedarg(i) = .true.
+        env%cli_anc_trust = 1
+        write (stdout,'(2x,a)') '--anctrust : trust-radius ANCopt variant'
+
+      case ('-noanctrust')
+        processedarg(i) = .true.
+        env%cli_anc_trust = 0
+
+      case ('-intopt')  !> internal-coordinate optimizer
+        processedarg(i) = .true.
+        env%cli_opt_engine = optengine_intopt
+        write (stdout,'(2x,a)') '--intopt : internal-coordinate optimizer (intopt)'
+
+      case ('-autoopt')  !> automatic choice between intopt and ANCopt
+        processedarg(i) = .true.
+        env%cli_opt_engine = optengine_auto
+        write (stdout,'(2x,a)') '--autoopt : automatic choice between intopt and ANCopt'
+
       case ('-spin-polarized','-spinpol')
         processedarg(i) = .true.
         env%spin_polarized = .true.

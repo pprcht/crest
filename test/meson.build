@@ -8,6 +8,7 @@ tests = [
   'gfn0occ',
   'CN',
   'optimization',
+  'intopt',
   'molecular_dynamics',
   'metadynamics',
   'pbc_cregen',

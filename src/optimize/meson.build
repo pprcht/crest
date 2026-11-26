@@ -27,4 +27,5 @@ srcs += files(
   'optimize_module.f90',
   'optimize_type.f90',
   'optutils.f90',
+  'intopt.f90',
 )

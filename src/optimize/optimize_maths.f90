@@ -36,6 +36,7 @@ module optimize_maths
   public :: solver_ddavidson
   public :: solver_sspevx
   public :: solver_dspevx
+  public :: solver_rf_dense
   public :: solver_ssyevx
   public :: dsqtoh
   public :: dhtosq
@@ -1136,6 +1137,43 @@ contains !> MODULE PROCEDURES START HERE
     if (info .ne. 0) fail = .true.
     deallocate (iwork,work,ifail)
   end subroutine solver_dspevx
+
+  subroutine solver_rf_dense(n,A,U,e,fail)
+!*********************************************************
+!* Lowest eigenpair of a packed (upper) symmetric matrix
+!* via a dense LAPACK dsyev solve. Last-resort fallback
+!* for the rational function step when the packed or
+!* iterative solvers fail.
+!* Input:  n - dimension, A - packed upper triangle
+!* Output: U(:,1) - lowest eigenvector, e(1) - eigenvalue
+!*         fail - .true. if dsyev did not converge
+!*********************************************************
+    implicit none
+    integer,intent(in) :: n
+    real(wp),intent(in) :: A(:)
+    real(wp),intent(inout) :: U(:,:)
+    real(wp),intent(inout) :: e(:)
+    logical,intent(out) :: fail
+    real(wp),allocatable :: h(:,:),w(:),work(:)
+    integer :: i,j,k,info
+    external :: dsyev
+    allocate (h(n,n),w(n),work(max(1,3*n)))
+    k = 0
+    do j = 1,n
+      do i = 1,j
+        k = k+1
+        h(i,j) = A(k)
+        h(j,i) = A(k)
+      end do
+    end do
+    call dsyev('V','U',n,h,n,w,work,size(work),info)
+    fail = (info .ne. 0)
+    if (.not.fail) then
+      U(:,1) = h(:,1)
+      e(1) = w(1)
+    end if
+    deallocate (h,w,work)
+  end subroutine solver_rf_dense
 
   subroutine dsqtoh(n,a,b)
 !****************************************************

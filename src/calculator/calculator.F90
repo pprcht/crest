@@ -45,6 +45,10 @@ module crest_calculator
   public :: engrad_interface      !> abstract interface for host-supplied potentials
   public :: get_dipoles
   public :: scf_accuracy_value    !> SCF accuracy multiplier from a number or preset
+  public :: ancopt_settings,intopt_settings  !> optimizer variant settings
+  public :: opt_engine_from_string
+  public :: optengine_gd,optengine_ancopt,optengine_lbfgs,optengine_rfo, &
+  &         optengine_newton,optengine_intopt,optengine_auto
 !>--- RE-EXPORT of constraints
   public :: constraint
   public :: scantype

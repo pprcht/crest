@@ -253,6 +253,43 @@ module calc_type
     procedure :: set_multiplicity => calc_set_multiplicity
   end type calculation_settings
 
+!>--- optimization engine ids (calcdata%opt_engine)
+  integer,parameter,public :: optengine_gd     = -1
+  integer,parameter,public :: optengine_ancopt = 0
+  integer,parameter,public :: optengine_lbfgs  = 1
+  integer,parameter,public :: optengine_rfo    = 2
+  integer,parameter,public :: optengine_newton = 3
+  integer,parameter,public :: optengine_intopt = 4
+  integer,parameter,public :: optengine_auto   = 5
+
+  public :: ancopt_settings
+  type :: ancopt_settings
+!*****************************************************************
+!* Settings of the trust-radius ANCopt variant (S. Grimme, 2026).
+!* Only read when trust=.true. and the BFGS minimizer is used;
+!* otherwise ANCopt runs its classic step control.
+!*****************************************************************
+    logical  :: trust  = .false.    !> master switch: trust-radius ANCopt
+    real(wp) :: hlow   = 5.0e-4_wp  !> lowest model-Hessian eigenvalue
+    integer  :: micro  = 10         !> micro-cycles before new ANCs
+    logical  :: carry  = .true.     !> carry learned stiffening to the next ANC set
+    logical  :: treset = .true.     !> reset trust radius with each ANC set
+    real(wp) :: amax   = 0.2_wp     !> max. displacement of one atom per step (bohr, 0=off)
+                                    !> (amax without treset was harmful in tests)
+  end type ancopt_settings
+
+  public :: intopt_settings
+  type :: intopt_settings
+!*****************************************************************
+!* Settings of the internal-coordinate optimizer (intopt) and of
+!* the automatic choice between intopt and ANCopt
+!*****************************************************************
+    real(wp) :: dxmax    = 0.5_wp   !> max. displacement of one atom per step (bohr)
+    real(wp) :: htr      = 0.05_wp  !> initial curvature of fragment T/R coords (Eh/bohr^2)
+    integer  :: maxat    = 250      !> auto choice: largest system for intopt
+    integer  :: maxat_ff = 50       !> auto choice: same, for force-field levels
+  end type intopt_settings
+
 !=========================================================================================!
 !>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>><<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<!
 !=========================================================================================!
@@ -316,6 +353,8 @@ module calc_type
     logical  :: tsopt = .false.
     integer  :: iupdat = 0  !> 0=BFGS, 1=Powell, 2=SR1, 3=Bofill, 4=Schlegel
     integer  :: opt_engine = 0 !> default: ANCOPT
+    type(ancopt_settings) :: anc   !> trust-radius ANCopt variant
+    type(intopt_settings) :: iopt  !> internal-coordinate optimizer
     integer  :: lbfgs_histsize = 20  !> L-BFGS history size
     integer  :: hess_init = 5 !> Initialization of the hessian, standard modhess lindh95
     logical  :: logextxyz = .true.  !> write extended xyz files from optimization trajectories
@@ -387,6 +426,7 @@ module calc_type
 
   public :: get_dipoles
   public :: scf_accuracy_value
+  public :: opt_engine_from_string
 
 !>--- named SCF accuracy presets (xtb-style multiplier, smaller is tighter)
   real(wp),parameter :: acc_loose  = 10.0_wp
@@ -429,6 +469,8 @@ contains  !>--- Module routines start here
     self%tsopt = .false.
     self%iupdat = 0  !> 0=BFGS, 1=Powell, 2=SR1, 3=Bofill, 4=Schlegel
     self%opt_engine = 0 !> default: ANCOPT
+    self%anc = ancopt_settings()
+    self%iopt = intopt_settings()
 
     self%pr_energies = .false.
     self%eout_unit = stdout
@@ -814,6 +856,8 @@ contains  !>--- Module routines start here
     self%tsopt          = src%tsopt
     self%iupdat         = src%iupdat
     self%opt_engine     = src%opt_engine
+    self%anc            = src%anc
+    self%iopt           = src%iopt
     self%lbfgs_histsize = src%lbfgs_histsize
     self%hess_init      = src%hess_init
     self%logextxyz      = src%logextxyz
@@ -2030,6 +2074,46 @@ contains  !>--- Module routines start here
 
     call self%autocomplete(self%id)
   end subroutine create_calclevel_shortcut
+
+!=========================================================================================!
+
+  subroutine opt_engine_from_string(str,engine,trust,ok)
+    !***************************************************************
+    !* Map an optimizer name (TOML opt_engine / CLI --optengine) to
+    !* an engine id. trust returns 1/0 if the name also selects the
+    !* trust-radius ANCopt variant on/off, -1 if it leaves it alone.
+    !* ok is .false. for unknown names (engine is then unchanged).
+    !***************************************************************
+    implicit none
+    character(len=*),intent(in) :: str
+    integer,intent(inout) :: engine
+    integer,intent(out) :: trust
+    logical,intent(out) :: ok
+    ok = .true.
+    trust = -1
+    select case (trim(adjustl(str)))
+    case ('ancopt','rfo-anc')
+      engine = optengine_ancopt
+      trust = 0
+    case ('ancopt-trust','ancopt2')
+      engine = optengine_ancopt
+      trust = 1
+    case ('lbfgs','l-bfgs')
+      engine = optengine_lbfgs
+    case ('rfo','rfo-cart')
+      engine = optengine_rfo
+    case ('newton','nr')
+      engine = optengine_newton
+    case ('gd','gradient descent')
+      engine = optengine_gd
+    case ('intopt','int','internal','sella')
+      engine = optengine_intopt
+    case ('auto','automatic')
+      engine = optengine_auto
+    case default
+      ok = .false.
+    end select
+  end subroutine opt_engine_from_string
 
 !=========================================================================================!
 

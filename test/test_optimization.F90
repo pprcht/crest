@@ -30,6 +30,8 @@ contains  !> Unit tests for using geometry optimization routines in CREST
     new_unittest("Compiled gfnff subproject     ",test_compiled_gfnff), &
     new_unittest("optimization (ANCOPT)         ",test_ancopt), &
     new_unittest("optimization (ANCOPT,sspevx)  ",test_ancoptsmall), &
+    new_unittest("optimization (ANCOPT,trust)   ",test_ancopt_trust), &
+    new_unittest("optimization (auto engine)    ",test_optauto), &
     new_unittest("optimization (grad. descent)  ",test_gradientdescent), &
     new_unittest("optimization (RFO)            ",test_rfo) &
 #else
@@ -198,5 +200,71 @@ contains  !> Unit tests for using geometry optimization routines in CREST
   end subroutine test_rfo
 
 !========================================================================================!
+!========================================================================================!
+
+  subroutine test_ancopt_trust(error)
+    !*****************************************************
+    !* Trust-radius ANCopt variant: caffeine with GFN-FF
+    !* must converge to the same minimum as classic ANCopt
+    !*****************************************************
+    type(error_type),allocatable,intent(out) :: error
+    type(calcdata) :: calc
+    type(calculation_settings) :: sett
+    type(coord) :: mol,molnew
+    real(wp) :: energy
+    real(wp),allocatable :: grad(:,:)
+    integer :: io
+    real(wp),parameter :: e_ref = -4.677661756_wp
+
+    call sett%create('gfnff')
+    call calc%add(sett)
+    calc%anc%trust = .true.
+    call get_testmol('caffeine',mol)
+    allocate (grad(3,mol%nat))
+    call optimize_geometry(mol,molnew,calc,energy,grad,.false.,.false.,io)
+    call check(error,io,0)
+    if (allocated(error)) return
+    call check(error,energy,e_ref,thr=1e-5_wp)
+  end subroutine test_ancopt_trust
+
+!========================================================================================!
+
+  subroutine test_optauto(error)
+    !*****************************************************
+    !* Automatic engine choice: intopt for caffeine/GFN-FF,
+    !* ANCopt for the Co complex, with frozen atoms, and
+    !* above the GFN-FF size limit
+    !*****************************************************
+    type(error_type),allocatable,intent(out) :: error
+    type(calcdata) :: calc
+    type(calculation_settings) :: sett
+    type(coord) :: mol
+    integer :: engine
+    character(len=:),allocatable :: reason
+
+    call sett%create('gfnff')
+    call calc%add(sett)
+    call get_testmol('caffeine',mol)
+    call select_opt_engine(mol,calc,engine,reason)
+    call check(error,engine,optengine_intopt)
+    if (allocated(error)) return
+
+    calc%iopt%maxat_ff = mol%nat-1
+    call select_opt_engine(mol,calc,engine,reason)
+    call check(error,engine,optengine_ancopt)
+    if (allocated(error)) return
+    calc%iopt%maxat_ff = 50
+
+    calc%nfreeze = 1
+    call select_opt_engine(mol,calc,engine,reason)
+    call check(error,engine,optengine_ancopt)
+    if (allocated(error)) return
+    calc%nfreeze = 0
+
+    call get_testmol('co_cnx6',mol)
+    call select_opt_engine(mol,calc,engine,reason)
+    call check(error,engine,optengine_ancopt)
+  end subroutine test_optauto
+
 !========================================================================================!
 end module test_optimization

@@ -9,6 +9,7 @@ program tester
   use test_gfn0occ, only: collect_gfn0occ
   use test_cn, only: collect_cn 
   use test_optimization, only: collect_optimization
+  use test_intopt, only: collect_intopt
   use test_molecular_dynamics, only: collect_mol_dynamics
   use test_metadynamics, only: collect_metadynamics
   use test_pbc_cregen, only: collect_pbc_cregen
@@ -42,6 +43,7 @@ program tester
     new_testsuite("CN",collect_CN),            &
     new_testsuite("getsym", collect_getsym),   & 
     new_testsuite("optimization", collect_optimization), &
+    new_testsuite("intopt", collect_intopt), &
     new_testsuite("molecular_dynamics", collect_mol_dynamics), &
     new_testsuite("metadynamics", collect_metadynamics), &
     new_testsuite("pbc_cregen", collect_pbc_cregen), &

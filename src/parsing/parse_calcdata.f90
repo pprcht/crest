@@ -27,7 +27,7 @@ module parse_calcdata
   use crest_parameters
   use crest_data
   use crest_calculator,only:calcdata,calculation_settings,jobtype,constraint,scantype, &
-  &                         scf_accuracy_value
+  &                         scf_accuracy_value,opt_engine_from_string
   use dynamics_module
   use bh_module
   use gradreader_module,only:gradtype,conv2gradfmt
@@ -736,6 +736,18 @@ contains !> MODULE PROCEDURES START HERE
     case ('maxerise')
       calc%maxerise = kv%value_f !> optimization max E rise (Ha)
 
+    case ('anc_hlow') !> trust-radius ANCopt: lowest model-Hessian eigenvalue
+      calc%anc%hlow = kv%value_f
+
+    case ('anc_amax') !> trust-radius ANCopt: max. atom displacement/step (bohr, 0=off)
+      calc%anc%amax = max(kv%value_f,0.0_wp)
+
+    case ('intopt_dxmax') !> intopt: max. atom displacement per step (bohr)
+      calc%iopt%dxmax = kv%value_f
+
+    case ('intopt_htr') !> intopt: initial curvature of fragment T/R coordinates
+      calc%iopt%htr = kv%value_f
+
     case ('displ_opt','maxdispl')
       calc%maxdispl_opt = kv%value_f !> optimization step size/scaling
 
@@ -766,6 +778,15 @@ contains !> MODULE PROCEDURES START HERE
 
     case ('chess_steps')
       calc%hu_steps = kv%value_i
+
+    case ('anc_micro') !> trust-radius ANCopt: micro-cycles before new ANCs
+      calc%anc%micro = max(1,kv%value_i)
+
+    case ('intopt_maxat') !> automatic engine choice: size limit for intopt
+      calc%iopt%maxat = kv%value_i
+
+    case ('intopt_maxat_ff') !> automatic engine choice: size limit, force fields
+      calc%iopt%maxat_ff = kv%value_i
 
 !>--- strings
     case ('id','type')
@@ -805,22 +826,17 @@ contains !> MODULE PROCEDURES START HERE
       end select
 
     case ('opt','opt_engine','opt_algo')
-      select case (kv%value_c)
-      case ('ancopt','rfo-anc')
-        calc%opt_engine = 0
-      case ('lbfgs','l-bfgs')
-        calc%opt_engine = 1
-      case ('rfo','rfo-cart')
-        calc%opt_engine = 2
-      case ('newton','nr')
-        calc%opt_engine = 3
-      case ('gd','gradient descent')
-        calc%opt_engine = -1
-      case default
-        !>--- keyword was recognized, but invalid argument supplied
-        write (stdout,fmtura) kv%value_c
-        call creststop(status_config)
-      end select
+      block
+        integer :: itrust
+        logical :: engok
+        call opt_engine_from_string(kv%value_c,calc%opt_engine,itrust,engok)
+        if (.not.engok) then
+          !>--- keyword was recognized, but invalid argument supplied
+          write (stdout,fmtura) kv%value_c
+          call creststop(status_config)
+        end if
+        if (itrust >= 0) calc%anc%trust = (itrust == 1)
+      end block
 
     case ('hr_init','hr_initialization') !> here we set how the matrix for hessian reconstruction is initialized
       select case (kv%value_c)
@@ -925,6 +941,15 @@ contains !> MODULE PROCEDURES START HERE
 
     case ('exact_rf')
       calc%exact_rf = kv%value_b
+
+    case ('ancopt_trust','anc_trust') !> trust-radius ANCopt variant
+      calc%anc%trust = kv%value_b
+
+    case ('anc_carry') !> trust-radius ANCopt: carry learned stiffening
+      calc%anc%carry = kv%value_b
+
+    case ('anc_treset') !> trust-radius ANCopt: reset trust radius with new ANCs
+      calc%anc%treset = kv%value_b
 
     case ('chess')
       calc%do_HR = kv%value_b

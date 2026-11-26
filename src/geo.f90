@@ -91,7 +91,7 @@ contains  !> MODULE PROCEDURES START HERE
   end function dotp
 !================================================================================!
 !> calculate the cross product between two vectors u and v
-  subroutine crosp(u,v,uv)
+  pure subroutine crosp(u,v,uv)
     implicit none
     real(wp),intent(in) :: u(3) !first vector
     real(wp),intent(in) :: v(3) !second vector
@@ -149,9 +149,9 @@ contains  !> MODULE PROCEDURES START HERE
 
 !================================================================================!
 !> shift an angle x into the interval −π (-180°) <= x < π (180°)
-  function angleshift(x) result(xnew)
+  pure function angleshift(x) result(xnew)
     implicit none
-    real(wp) :: x
+    real(wp),intent(in) :: x
     real(wp) :: xnew
     real(wp) :: f
     f = floor(0.5_wp+(x/pi2))

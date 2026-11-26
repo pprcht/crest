@@ -22,4 +22,5 @@ srcs += files(
   'type_ensemble.f90',
   'strucreader.f90',
   'sdfio.f90',
+  'intcoords.f90',
 )

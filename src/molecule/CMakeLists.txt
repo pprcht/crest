@@ -24,6 +24,7 @@ list(APPEND srcs
   "${dir}/type.f90"
   "${dir}/strucreader.f90"
   "${dir}/sdfio.f90"
+  "${dir}/intcoords.f90"
 )
 
 set(srcs ${srcs} PARENT_SCOPE)

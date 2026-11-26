@@ -159,6 +159,26 @@ For *--alkylize* additionally cite:
   Optimization convergence level for all semiempirical calculations.
   _level_ = *crude*, *vloose*, *loose*, *normal*, *tight*, *vtight*, *extreme*.
 
+*-optengine* _name_::
+  Geometry optimizer for all optimizations.
+  _name_ = *ancopt* (default), *ancopt-trust*, *intopt*, *auto*, *lbfgs*, *rfo*, *newton*, *gd*.
+  Same names as the TOML key *opt_engine* in the *[calculation]* block.
+
+*-anctrust*, *-noanctrust*::
+  Switch the trust-radius variant of ANCopt on or off: trust-radius step control with
+  rejection of uphill steps, softer model-Hessian curvatures (hlow 0.0005), carry-over of
+  learned stiffening to the next ANC set, and a 0.2 bohr cap on single-atom displacements.
+  Applies to BFGS minimizations only; TS searches keep the classic algorithm.
+
+*-intopt*::
+  Quasi-Newton optimizer in redundant internal coordinates with fragment translation and
+  rotation coordinates. Frozen atoms, TS searches and periodic systems use ANCopt instead.
+
+*-autoopt*::
+  Choose the optimizer per structure: intopt for main-group non-metal systems with at most
+  six covalent neighbours per atom and at most 250 atoms (50 with force-field levels),
+  ANCopt otherwise (and always with frozen atoms, constraints or ONIOM setups).
+
 *-dscal* [_factor_]::
   Scale the dispersion energy in MD/MTD simulations.
 
