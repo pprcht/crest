@@ -42,7 +42,7 @@ module intopt_module
   use crest_parameters,only:wp,stdout,aatoau,autokcal,pi,int64
   use crest_calculator,only:calcdata,engrad
   use strucrd,only:coord
-  use optimize_utils,only:get_optthr,print_optsummary
+  use optimize_utils,only:get_optthr,print_optsummary,print_optiter,print_convd
   use modelhessian_core,only:covrad_2009
   use adjacency,only:setup_fragments
   use geo,only:crosp
@@ -130,9 +130,9 @@ contains  !> MODULE PROCEDURES START HERE
     real(wp),allocatable :: s(:),sact(:),yv(:),xold(:,:)
     integer :: nat,n3,np,nq,nfr,ncomp,maxcn,nf0,tight,maxopt
     integer :: iter,niter,i,f,nfa,info,io,ilog
-    real(wp) :: ethr,gthr,energy,eold,echng,gnorm,delta,rho,dfpred,smax,dmax
+    real(wp) :: ethr,gthr,energy,eold,echng,gnorm,delta,rho,dfpred,smax,dmax,pdev
     real(wp) :: dxcap,htr,estart
-    logical :: have_step,conv,ok,wrext
+    logical :: have_step,conv,ok,wrext,econv,gconv
     integer(int64) :: c0,c1,crate
     real(wp) :: tm(6)
     external :: dgemv
@@ -208,8 +208,6 @@ contains  !> MODULE PROCEDURES START HERE
     if (pr) then
       call print_optsummary(calc,tight,nf0,maxopt,0,ethr,gthr,.false.,wr, &
       &                     iopt=[ncomp,nfr,np,maxcn],trust0=delta0)
-      write (stdout,'(/,a)') &
-      & "  cycle      energy         change     gnorm      step     trust   dxmax  linmrg"
     end if
 
     ilog = -1
@@ -291,20 +289,31 @@ contains  !> MODULE PROCEDURES START HERE
       end if
       call lap(3)
 
+!>-- cycle printout in the layout of the other engines; the predicted
+!>   change is the quadratic model of the step that led here
       if (pr) then
-        if (have_step) then
-          smax = wmaxabs(nq,w,s)
+        call print_optiter(iter)
+        write (stdout,'(" * total energy  :",f14.7,1x,"Eh")',advance='no') energy
+        write (stdout,'(5x,"change ΔE",e18.7,1x,"Eh")') echng
+        write (stdout,'(3x,"gradient norm :",f14.7,1x,"Eh/α")',advance='no') gnorm
+        write (stdout,'(3x,"predicted",e18.7)',advance='no') dfpred
+        if (have_step.and.abs(echng) > 0.0_wp) then
+          pdev = (dfpred-echng)/echng*100.0_wp
+          if (abs(pdev) < 1000.0_wp) then
+            write (stdout,'(1x,"(",f7.2,"%)")') pdev
+          else
+            write (stdout,'(1x,"(*******%)")')
+          end if
         else
-          smax = 0.0_wp
+          write (stdout,'(a)') ''
         end if
-        write (stdout,'(i7,f18.10,es12.3,es10.2,es10.2,f9.4,2f8.3)') &
-        &  iter,energy,echng,gnorm,smax,delta, &
-        &  max_displacement(nat,mol%xyz,xold),lin_margin(prim,mol%xyz)*180.0_wp/pi
-        flush (stdout)
       end if
 
 !>-- convergence (energy and gradient thresholds; the energy must not have risen)
-      if (have_step.and.abs(echng) < ethr.and.gnorm < gthr.and.echng < 1.0e-10_wp) then
+      econv = abs(echng) < ethr
+      gconv = gnorm < gthr
+      if (have_step.and.econv.and.gconv.and.echng < 1.0e-10_wp) then
+        if (pr) call print_convd(econv,gconv)
         conv = .true.
         exit main_loop
       end if
@@ -337,6 +346,17 @@ contains  !> MODULE PROCEDURES START HERE
       dfpred = ddot(nq,gq,1,s,1)+0.5_wp*ddot(nq,s,1,wk%vq1,1)
       have_step = .true.
       call lap(5)
+!>-- step just taken: largest weighted internal change, trust radius,
+!>   largest atom displacement, closest approach of an angle to linear
+      if (pr) then
+        write (stdout,'(3x,"max. int. step:",f14.7,1x,"Å/rad")',advance='no') wmaxabs(nq,w,s)
+        write (stdout,'(2x,"trust rad",f18.7)') delta
+        write (stdout,'(3x,"maximum displ.:",f14.7,1x,"α")',advance='no') &
+        & max_displacement(nat,mol%xyz,xold)
+        write (stdout,'(6x,"lin.margin",f17.2,1x,"deg")') lin_margin(prim,mol%xyz)*180.0_wp/pi
+        call print_convd(econv,gconv)
+        flush (stdout)
+      end if
 !>======================================================================
     end do main_loop
 !>======================================================================
