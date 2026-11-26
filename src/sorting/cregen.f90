@@ -2869,12 +2869,13 @@ subroutine cregen_pr2(ch,env,nall,ng,degen,er)
   end do
   write (och,'(" 95% accum.population for groups",t42,":",6x,"1 - ",i0)') i
   if (.not.env%QCG) then
+    write (och,'(80("*"))') 
     write (och,'(a)') ' NOTE: The ensemble entropy treats every structure (i.e., all rotamers) as a'
-    write (och,'(a)') '       separate state. The conformer entropy uses only the unique conformers'
-    write (och,'(a)') '       with electronic energies and unit degeneracies (mirror images are not'
-    write (och,'(a)') '       counted twice) and is a rough estimate of Sconf for this ensemble.'
-    write (och,'(a)') '       It is usually not converged w.r.t. the sampling; use the entropy'
-    write (och,'(a)') '       runtype (--entropy) if Sconf is the target property.'
+    write (och,'(a)') '       separate state. The conformer entropy uses only the unique conformers.'
+    !write (och,'(a)') '       with electronic energies and unit degeneracies (mirror images are not'
+    !write (och,'(a)') '       counted twice) and is a rough estimate of Sconf for this ensemble.'
+    !write (och,'(a)') '       It is usually not converged w.r.t. the sampling; use the entropy'
+    !write (och,'(a)') '       runtype (--entropy) if Sconf is the target property.'
   end if
 
   write (och,'(80("*"))')
