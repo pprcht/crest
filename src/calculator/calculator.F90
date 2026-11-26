@@ -48,7 +48,8 @@ module crest_calculator
   public :: ancopt_settings,intopt_settings  !> optimizer variant settings
   public :: opt_engine_from_string
   public :: optengine_gd,optengine_ancopt,optengine_lbfgs,optengine_rfo, &
-  &         optengine_newton,optengine_intopt,optengine_auto
+  &         optengine_newton,optengine_intopt,optengine_auto, &
+  &         optengine_default
 !>--- RE-EXPORT of constraints
   public :: constraint
   public :: scantype

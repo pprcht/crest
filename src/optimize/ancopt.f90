@@ -41,7 +41,7 @@ module ancopt_module
 
   public :: ancopt
 
-!>--- trust-radius ANCopt variant (S. Grimme, 2026; calc%anc%trust)
+!>--- trust-radius ANCopt variant (S. Grimme, 2026; calc%anc_trust())
 !>    trust radius of the RF step in ANC space (bohr): start, bounds
   real(wp),parameter :: trust_init = 0.5_wp
   real(wp),parameter :: trust_min = 0.01_wp
@@ -140,7 +140,7 @@ contains  !> MODULE PROCEDURES START HERE
     iupdat = calc%iupdat
 !>--- trust-radius variant only for BFGS minimizations (get_optthr sets
 !>    iupdat=1 for TS searches); everything else stays classic
-    newanc = calc%anc%trust.and.iupdat == 0.and..not.calc%tsopt
+    newanc = calc%anc_trust().and.iupdat == 0.and..not.calc%tsopt
     if (newanc) then
       hlow = calc%anc%hlow
       micro0 = calc%anc%micro

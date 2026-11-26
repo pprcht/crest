@@ -261,6 +261,8 @@ module calc_type
   integer,parameter,public :: optengine_newton = 3
   integer,parameter,public :: optengine_intopt = 4
   integer,parameter,public :: optengine_auto   = 5
+  !> default: classic ANCopt for force fields, otherwise auto with trust ANCopt
+  integer,parameter,public :: optengine_default = 6
 
   public :: ancopt_settings
   type :: ancopt_settings
@@ -270,6 +272,7 @@ module calc_type
 !* otherwise ANCopt runs its classic step control.
 !*****************************************************************
     logical  :: trust  = .false.    !> master switch: trust-radius ANCopt
+    logical  :: trust_set = .false. !> trust chosen explicitly (else set by level)
     real(wp) :: hlow   = 5.0e-4_wp  !> lowest model-Hessian eigenvalue
     integer  :: micro  = 10         !> micro-cycles before new ANCs
     logical  :: carry  = .true.     !> carry learned stiffening to the next ANC set
@@ -352,7 +355,7 @@ module calc_type
     logical  :: average_conv = .false.
     logical  :: tsopt = .false.
     integer  :: iupdat = 0  !> 0=BFGS, 1=Powell, 2=SR1, 3=Bofill, 4=Schlegel
-    integer  :: opt_engine = 0 !> default: ANCOPT
+    integer  :: opt_engine = optengine_default
     type(ancopt_settings) :: anc   !> trust-radius ANCopt variant
     type(intopt_settings) :: iopt  !> internal-coordinate optimizer
     integer  :: lbfgs_histsize = 20  !> L-BFGS history size
@@ -413,6 +416,8 @@ module calc_type
     procedure :: ONIOMexpand => calculation_ONIOMexpand
     procedure :: active => calc_set_active
     procedure :: active_restore => calc_set_active_restore
+    procedure :: forcefield_only => calc_forcefield_only
+    procedure :: anc_trust => calc_anc_trust
     generic,public :: set_freeze => calculation_set_freeze_range,calculation_set_freeze_bools
     procedure,private :: calculation_set_freeze_range,calculation_set_freeze_bools
     procedure :: freezegrad => calculation_freezegrad
@@ -468,7 +473,7 @@ contains  !>--- Module routines start here
     self%average_conv = .false.
     self%tsopt = .false.
     self%iupdat = 0  !> 0=BFGS, 1=Powell, 2=SR1, 3=Bofill, 4=Schlegel
-    self%opt_engine = 0 !> default: ANCOPT
+    self%opt_engine = optengine_default
     self%anc = ancopt_settings()
     self%iopt = intopt_settings()
 
@@ -1065,6 +1070,51 @@ contains  !>--- Module routines start here
     end do
     deallocate (self%weightbackup)
   end subroutine calc_set_active_restore
+
+!==========================================================================================!
+
+  logical function calc_forcefield_only(self) result(ff)
+    !****************************************************************
+    !* .true. if every active level is a force field (GFN-FF, LJ).
+    !* Add-on terms (solvation, electrostatics, penalties, pvol,
+    !* approxg) do not count; without any level the result is .false.
+    !****************************************************************
+    implicit none
+    class(calcdata),intent(in) :: self
+    integer :: i
+    logical :: anylevel
+    ff = .true.
+    anylevel = .false.
+    do i = 1,self%ncalculations
+      if (.not.self%calcs(i)%active) cycle
+      select case (self%calcs(i)%id)
+      case (jobtype%solvation,jobtype%electrostatic,jobtype%penalty, &
+      &     jobtype%libpvol,jobtype%approxg)
+        cycle
+      case (jobtype%gfnff,jobtype%lj)
+        anylevel = .true.
+      case default
+        anylevel = .true.
+        ff = .false.
+      end select
+    end do
+    ff = ff.and.anylevel
+  end function calc_forcefield_only
+
+  logical function calc_anc_trust(self) result(trust)
+    !****************************************************************
+    !* Effective switch of the trust-radius ANCopt variant: the
+    !* explicit setting if there is one, else on for every level
+    !* except force fields (classic ANCopt is faster there).
+    !****************************************************************
+    implicit none
+    class(calcdata),intent(in) :: self
+    if (self%anc%trust_set) then
+      trust = self%anc%trust
+    else
+      trust = .not.self%forcefield_only()
+    end if
+  end function calc_anc_trust
 
 !==========================================================================================!
 
@@ -2108,6 +2158,8 @@ contains  !>--- Module routines start here
       engine = optengine_gd
     case ('intopt','int','internal','sella')
       engine = optengine_intopt
+    case ('default')
+      engine = optengine_default
     case ('auto','automatic')
       engine = optengine_auto
     case default

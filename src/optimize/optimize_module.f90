@@ -125,6 +125,15 @@ contains  !> MODULE PROCEDURES START HERE
       if (pr) write (stdout,'(a)') '> periodic system detected: using L-BFGS optimizer'
       engine = 1
     end if
+!>--- default: classic ANCopt for force fields, else the automatic choice
+!>    (ANCopt then runs its trust-radius variant, see calc%anc_trust())
+    if (engine == optengine_default) then
+      if (calc%forcefield_only()) then
+        engine = optengine_ancopt
+      else
+        engine = optengine_auto
+      end if
+    end if
 !>--- automatic choice between intopt and ANCopt (per structure, local only)
     if (engine == optengine_auto) then
       call select_opt_engine(molnew,calc,engine,reason)
@@ -266,15 +275,23 @@ contains  !> MODULE PROCEDURES START HERE
     write (ich,'(a,a)',advance='no') ttag,'Optimization engine: '
     select case (calc%opt_engine)
     case (0)
-      if (calc%anc%trust) then
+      if (calc%anc_trust()) then
         write (ich,'(a)') 'ANCOPT (trust radius)'
       else
         write (ich,'(a)') 'ANCOPT'
       end if
     case (optengine_intopt)
       write (ich,'(a)') 'intopt (internal coordinates)'
+    case (optengine_default)
+      if (calc%forcefield_only()) then
+        write (ich,'(a)') 'ANCOPT (default for force fields)'
+      else if (calc%anc_trust()) then
+        write (ich,'(a)') 'automatic (intopt / ANCOPT (trust radius), default)'
+      else
+        write (ich,'(a)') 'automatic (intopt / ANCOPT, default)'
+      end if
     case (optengine_auto)
-      if (calc%anc%trust) then
+      if (calc%anc_trust()) then
         write (ich,'(a)') 'automatic (intopt / ANCOPT (trust radius))'
       else
         write (ich,'(a)') 'automatic (intopt / ANCOPT)'
@@ -332,7 +349,7 @@ contains  !> MODULE PROCEDURES START HERE
     integer,intent(out) :: engine
     character(len=:),allocatable,intent(out) :: reason
     integer :: i,maxat
-    logical :: ffonly,anylevel
+    logical :: ffonly
 
     engine = optengine_ancopt
     if (calc%tsopt) then
@@ -353,28 +370,14 @@ contains  !> MODULE PROCEDURES START HERE
     end if
 
 !>--- cost class: force-field levels get the smaller size limit
-    ffonly = .true.
-    anylevel = .false.
-    do i = 1,calc%ncalculations
-      if (.not.calc%calcs(i)%active) cycle
-      select case (calc%calcs(i)%id)
-      case (jobtype%solvation,jobtype%electrostatic,jobtype%penalty, &
-      &     jobtype%libpvol,jobtype%approxg)
-        cycle  !> add-on terms do not decide the cost class
-      case (jobtype%gfnff,jobtype%lj)
-        anylevel = .true.
-      case default
-        anylevel = .true.
-        ffonly = .false.
-      end select
-    end do
-    if (ffonly.and.anylevel) then
+    ffonly = calc%forcefield_only()
+    if (ffonly) then
       maxat = calc%iopt%maxat_ff
     else
       maxat = calc%iopt%maxat
     end if
     if (mol%nat > maxat) then
-      if (ffonly.and.anylevel) then
+      if (ffonly) then
         reason = 'system too large for intopt with a force field'
       else
         reason = 'system too large for intopt'

@@ -161,14 +161,19 @@ For *--alkylize* additionally cite:
 
 *-optengine* _name_::
   Geometry optimizer for all optimizations.
-  _name_ = *ancopt* (default), *ancopt-trust*, *intopt*, *auto*, *lbfgs*, *rfo*, *newton*, *gd*.
+  _name_ = *default*, *ancopt*, *ancopt-trust*, *intopt*, *auto*, *lbfgs*, *rfo*, *newton*, *gd*.
   Same names as the TOML key *opt_engine* in the *[calculation]* block.
+  The default is classic ANCopt when all levels are force fields (GFN-FF, LJ), and *auto*
+  with the trust-radius ANCopt variant otherwise.
+  *ancopt* always selects classic ANCopt, *ancopt-trust* its trust-radius variant.
 
 *-anctrust*, *-noanctrust*::
   Switch the trust-radius variant of ANCopt on or off: trust-radius step control with
   rejection of uphill steps, softer model-Hessian curvatures (hlow 0.0005), carry-over of
   learned stiffening to the next ANC set, and a 0.2 bohr cap on single-atom displacements.
   Applies to BFGS minimizations only; TS searches keep the classic algorithm.
+  Without either flag the variant is on for all levels except force fields (GFN-FF, LJ),
+  where classic ANCopt is faster.
 
 *-intopt*::
   Quasi-Newton optimizer in redundant internal coordinates with fragment translation and

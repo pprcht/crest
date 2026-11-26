@@ -219,6 +219,7 @@ contains  !> Unit tests for using geometry optimization routines in CREST
     call sett%create('gfnff')
     call calc%add(sett)
     calc%anc%trust = .true.
+    calc%anc%trust_set = .true.
     call get_testmol('caffeine',mol)
     allocate (grad(3,mol%nat))
     call optimize_geometry(mol,molnew,calc,energy,grad,.false.,.false.,io)

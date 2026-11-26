@@ -835,7 +835,10 @@ contains !> MODULE PROCEDURES START HERE
           write (stdout,fmtura) kv%value_c
           call creststop(status_config)
         end if
-        if (itrust >= 0) calc%anc%trust = (itrust == 1)
+        if (itrust >= 0) then
+          calc%anc%trust = (itrust == 1)
+          calc%anc%trust_set = .true.
+        end if
       end block
 
     case ('hr_init','hr_initialization') !> here we set how the matrix for hessian reconstruction is initialized
@@ -944,6 +947,7 @@ contains !> MODULE PROCEDURES START HERE
 
     case ('ancopt_trust','anc_trust') !> trust-radius ANCopt variant
       calc%anc%trust = kv%value_b
+      calc%anc%trust_set = .true.
 
     case ('anc_carry') !> trust-radius ANCopt: carry learned stiffening
       calc%anc%carry = kv%value_b
